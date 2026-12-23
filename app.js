@@ -420,15 +420,6 @@ function applyRoom() {
   showSidebar();
   loadDraft();
 
-  const roomLabel = document.getElementById("room-label");
-  if (roomLabel) {
-    roomLabel.textContent = "";
-    const codeEl = document.createElement("span");
-    codeEl.className = "room-code";
-    codeEl.textContent = currentRoom;
-    roomLabel.append("聊天室 ", codeEl);
-  }
-
   const page = getCurrentPage();
   if (page === "letters") { lettersPage = 1; loadLettersFilter("other"); }
   if (page === "recycle") { recyclePage = 1; loadRecycle(); }
@@ -2177,7 +2168,6 @@ document.getElementById("btn-register")?.addEventListener("click", register);
 document.getElementById("btn-forgot")?.addEventListener("click", forgotPassword);
 document.getElementById("btn-reset-pwd")?.addEventListener("click", resetPassword);
 document.getElementById("btn-enter-room")?.addEventListener("click", enterRoom);
-document.getElementById("btn-switch-room")?.addEventListener("click", switchRoom);
 document.getElementById("roomCode")?.addEventListener("keydown", (e) => {
   if (e.key === "Enter") enterRoom();
 });
