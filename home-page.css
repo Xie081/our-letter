@@ -52,15 +52,9 @@
   font-size: 19px;
 }
 
-.home-write-sub {
-  font-size: 14px;
-  line-height: 1.7;
-  color: var(--text-secondary);
-}
-
 .home-write-btn {
   display: inline-block;
-  margin-top: 8px;
+  margin-top: 4px;
   padding: 7px 16px;
   border: 1px solid var(--border-light);
   border-radius: 999px;
