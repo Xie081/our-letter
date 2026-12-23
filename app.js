@@ -428,7 +428,7 @@ async function loadUsernames(userIds) {
 }
 
 // ======================
-// 侧边栏导航（所有屏幕，手机端为抽屉式）
+// 侧边栏导航（所有屏幕：点击三根横杠浮出）
 // ======================
 function initSidebar() {
   if (document.getElementById("app-sidebar")) return updateSidebar();
@@ -461,9 +461,17 @@ function initSidebar() {
   toggle.type = "button";
   toggle.id = "sidebar-toggle";
   toggle.className = "sidebar-toggle";
-  toggle.textContent = "☰";
+  toggle.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>';
   toggle.setAttribute("aria-label", "打开菜单");
-  toggle.addEventListener("click", () => document.body.classList.toggle("sidebar-open"));
+  toggle.setAttribute("aria-expanded", "false");
+  toggle.addEventListener("click", () => {
+    const open = document.body.classList.toggle("sidebar-open");
+    toggle.setAttribute("aria-expanded", String(open));
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeSidebar();
+  });
 
   document.body.append(sidebar, backdrop, toggle);
 
@@ -483,6 +491,7 @@ function initSidebar() {
 
 function closeSidebar() {
   document.body.classList.remove("sidebar-open");
+  document.getElementById("sidebar-toggle")?.setAttribute("aria-expanded", "false");
 }
 
 function updateSidebar() {
