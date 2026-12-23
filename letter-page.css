@@ -18,6 +18,48 @@
   border-color: var(--btn-primary);
 }
 
+.year-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 16px;
+}
+
+.year-filter button {
+  width: auto;
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 6px 14px;
+  border: 1px solid var(--border-light);
+  border-radius: 999px;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.year-filter button.active {
+  background: var(--btn-primary);
+  color: var(--text-onbtn);
+  border-color: var(--btn-primary);
+}
+
+.year-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.year-divider::before,
+.year-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--border-light);
+}
+
 #letters-list {
   display: flex;
   flex-direction: column;

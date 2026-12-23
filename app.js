@@ -32,6 +32,7 @@ let selectedImages = [];
 let imageObjectUrls = [];
 let selectedPaper = "paper-white";
 let filterType = "other";
+let selectedYear = "all";
 let allLetterData = [];
 const PAGE_SIZE = 5;
 let lettersPage = 1;
@@ -2365,9 +2366,57 @@ function updateFilterButtons() {
   document.getElementById("btn-filter-other")?.classList.toggle("active", filterType === "other");
 }
 
+// 按本机时区统计信件年份，生成年份筛选条
+async function loadYearFilter() {
+  const bar = document.getElementById("year-filter");
+  if (!bar) return;
+  let years = [];
+  try {
+    const { data, error } = await client.from("letters")
+      .select("created_at")
+      .eq("is_deleted", false)
+      .eq("room_code", currentRoom);
+    if (error) throw error;
+    const set = new Set();
+    (data || []).forEach(r => {
+      if (!r.created_at) return;
+      const d = new Date(r.created_at);
+      if (!isNaN(d.getTime())) set.add(d.getFullYear());
+    });
+    years = Array.from(set).sort((a, b) => b - a);
+    if (selectedYear !== "all" && !years.includes(Number(selectedYear))) selectedYear = "all";
+  } catch (_) {
+    years = [];
+  }
+  bar.innerHTML = "";
+  ["all", ...years.map(String)].forEach(opt => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.dataset.year = opt;
+    btn.textContent = opt === "all" ? "全部年份" : `${opt} 年`;
+    btn.classList.toggle("active", selectedYear === opt);
+    btn.addEventListener("click", () => {
+      if (selectedYear === opt) return;
+      selectedYear = opt;
+      lettersPage = 1;
+      updateYearButtons();
+      loadLetters();
+    });
+    bar.appendChild(btn);
+  });
+}
+
+function updateYearButtons() {
+  document.querySelectorAll("#year-filter button").forEach(btn => {
+    btn.classList.toggle("active", btn.dataset.year === selectedYear);
+  });
+}
+
 async function loadLetters() {
   const { data: { user } } = await client.auth.getUser();
   if (!user) return showToast("登录已过期，请重新登录", "error");
+
+  await loadYearFilter();
 
   let query = client.from("letters")
     .select("*", { count: "exact" })
@@ -2379,6 +2428,13 @@ async function loadLetters() {
     query = query.eq("sender_id", user.id);
   } else {
     query = query.neq("sender_id", user.id);
+  }
+
+  if (/^\d{4}$/.test(selectedYear)) {
+    const y = Number(selectedYear);
+    query = query
+      .gte("created_at", new Date(y, 0, 1).toISOString())
+      .lt("created_at", new Date(y + 1, 0, 1).toISOString());
   }
 
   const start = (lettersPage - 1) * PAGE_SIZE;
@@ -2402,9 +2458,21 @@ async function loadLetters() {
   list.innerHTML = "";
 
   if (lettersTotal === 0) {
-    renderEmptyState(list, "✉️", filterType === "me" ? "你还没有寄出过信" : "还没有收到信");
+    const emptyText = selectedYear === "all"
+      ? (filterType === "me" ? "你还没有寄出过信" : "还没有收到信")
+      : `${selectedYear} 年还没有${filterType === "me" ? "寄出" : "收到"}信`;
+    renderEmptyState(list, "✉️", emptyText);
   } else {
+    let lastYear = null;
     data.forEach(letter => {
+      const y = getLetterDate(letter).getFullYear();
+      if (selectedYear === "all" && y !== lastYear) {
+        const divider = document.createElement("div");
+        divider.className = "year-divider";
+        divider.textContent = `${y} 年`;
+        list.appendChild(divider);
+        lastYear = y;
+      }
       list.appendChild(buildLetterCard(letter, user, "normal"));
     });
   }
