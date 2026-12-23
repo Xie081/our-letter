@@ -491,12 +491,13 @@ async function checkAuth() {
 // ======================
 // 聊天室（暗号）
 // ======================
-// 根据是否已选房间，决定显示暗号输入区还是写信/信件区
+// 首页登录后直接展示；进入写信/信件/回收站时才要求选择聊天室
 function applyRoom() {
   const authSection = document.getElementById("auth-section");
   const roomSection = document.getElementById("room-section");
   const contentSection = document.getElementById("home-section") || document.getElementById("letter-section");
   const bottomNav = document.getElementById("bottom-nav");
+  const page = getCurrentPage();
 
   // 重置密码优先：不要让登录态把重置表单冲掉
   if (isRecovering) {
@@ -505,7 +506,17 @@ function applyRoom() {
   }
 
   if (authSection) authSection.style.display = "none";
-  if (bottomNav) bottomNav.classList.toggle("is-visible", !!currentRoom);
+  if (bottomNav) bottomNav.classList.add("is-visible");
+
+  // 首页不依赖聊天室，登录后直接进首页
+  if (page === "home") {
+    if (roomSection) roomSection.style.display = "none";
+    if (contentSection) contentSection.style.display = "block";
+    showSidebar();
+    loadHome();
+    return;
+  }
+
   if (!roomSection || !contentSection) return;
 
   if (!currentRoom) {
@@ -520,8 +531,6 @@ function applyRoom() {
   showSidebar();
   loadDraft();
 
-  const page = getCurrentPage();
-  if (page === "home") loadHome();
   if (page === "letters") { lettersPage = 1; loadLettersFilter("other"); }
   if (page === "recycle") { recyclePage = 1; loadRecycle(); }
 }
@@ -681,9 +690,13 @@ function closeSidebar() {
 function updateSidebar() {
   const sidebar = document.getElementById("app-sidebar");
   if (!sidebar) return;
-  const roomEl = sidebar.querySelector("#sidebar-room");
-  if (roomEl) roomEl.textContent = "聊天室 " + currentRoom;
   const page = getCurrentPage();
+  const roomBox = sidebar.querySelector(".sidebar-room");
+  if (roomBox) roomBox.style.display = page === "home" ? "none" : "block";
+  const roomEl = sidebar.querySelector("#sidebar-room");
+  if (roomEl) roomEl.textContent = currentRoom ? "聊天室 " + currentRoom : "尚未选择聊天室";
+  const switchBtn = sidebar.querySelector("#sidebar-switch-room");
+  if (switchBtn) switchBtn.textContent = currentRoom ? "切换聊天室" : "选择聊天室";
   sidebar.querySelectorAll(".sidebar-nav a").forEach(a => {
     a.classList.toggle("active", a.dataset.page === page);
   });
@@ -2093,10 +2106,6 @@ function homeGreeting() {
   return "晚上好";
 }
 
-function homeLettersSeenKey() {
-  return `letters-seen:${currentUserId || "guest"}:${currentRoom || "none"}`;
-}
-
 async function loadHome() {
   const home = document.getElementById("home-section");
   if (!home) return;
@@ -2109,7 +2118,7 @@ async function loadHome() {
   if (reviewBar) {
     if (isReviewSeason()) {
       reviewBar.style.display = "block";
-      reviewBar.textContent = `✨ ${reviewYear} 年度信笺已生成 · 点开看看`;
+      reviewBar.textContent = `✨ ${reviewYear} 我的年度报告已生成 · 点开看看`;
       reviewBar.onclick = () => showYearReviewDialog(reviewYear);
       let seen = false;
       try { seen = !!localStorage.getItem(reviewSeenKey(reviewYear)); } catch (_) {}
@@ -2178,62 +2187,40 @@ async function loadHome() {
     }
   })();
 
-  const lettersSub = document.getElementById("home-letters-sub");
-  const recycleSub = document.getElementById("home-recycle-sub");
-  const foot = document.getElementById("home-foot");
+  const sentEl = document.getElementById("home-sent-count");
+  const receivedEl = document.getElementById("home-received-count");
   try {
     const { data, error } = await client.from("letters")
-      .select("created_at, is_deleted, sender_id")
-      .eq("room_code", currentRoom);
+      .select("is_deleted, sender_id")
+      .eq("is_deleted", false);
     if (error) throw error;
     const rows = data || [];
-    const valid = rows.filter(r => !r.is_deleted);
-    const recycled = rows.filter(r => r.is_deleted);
-    if (lettersSub) lettersSub.textContent = `互通 ${valid.length} 封`;
-    if (recycleSub) recycleSub.textContent = `收着 ${recycled.length} 封旧信`;
-
-    const seenRaw = localStorage.getItem(homeLettersSeenKey());
-    const seen = seenRaw || new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-    const unread = valid.filter(r => r.sender_id !== currentUserId && r.created_at > seen).length;
-    if (lettersSub && unread > 0) lettersSub.textContent += ` · ${unread} 封新信`;
-
-    if (valid.length) {
-      const dates = valid.map(r => {
-        if (!r.created_at) return "";
-        const dt = new Date(r.created_at);
-        if (isNaN(dt.getTime())) return "";
-        return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
-      }).filter(Boolean);
-      const first = dates.slice().sort()[0];
-      const [y, m, d] = first.split("-");
-      if (foot && y) {
-        const now = new Date();
-        const firstDay = Date.UTC(Number(y), Number(m) - 1, Number(d));
-        const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
-        const spanDays = Math.max(1, Math.floor((today - firstDay) / 86400000) + 1);
-        foot.textContent = `第一封信写于 ${y} 年 ${Number(m)} 月 ${Number(d)} 日 · 已相伴 ${spanDays} 天`;
-      }
-    } else if (foot) {
-      foot.textContent = "还没有信，先写第一封吧";
-    }
+    if (sentEl) sentEl.textContent = String(rows.filter(r => r.sender_id === currentUserId).length);
+    if (receivedEl) receivedEl.textContent = String(rows.filter(r => r.sender_id !== currentUserId).length);
   } catch (_) {
-    if (lettersSub) lettersSub.textContent = "慢慢翻一翻";
-    if (recycleSub) recycleSub.textContent = "收着一些旧信";
+    if (sentEl) sentEl.textContent = "—";
+    if (receivedEl) receivedEl.textContent = "—";
+  }
+
+  const gardenSub = document.getElementById("home-garden-sub");
+  const notesSub = document.getElementById("home-notes-sub");
+  if (!currentRoom) {
+    if (gardenSub) gardenSub.textContent = "选聊天室后一起养";
+    if (notesSub) notesSub.textContent = "选聊天室后开始记";
+    return;
   }
 
   gardenLoad().then(({ state }) => {
     if (!home.isConnected) return;
-    const sub = document.getElementById("home-garden-sub");
-    if (!sub) return;
-    if (!state) { sub.textContent = "一起养一盆吧"; return; }
+    if (!gardenSub) return;
+    if (!state) { gardenSub.textContent = "一起养一盆吧"; return; }
     const plant = gardenPlantInfo(state.plant_type);
-    sub.textContent = `${plant.icon} ${plant.name} · ${gardenStats(state).status}`;
+    gardenSub.textContent = `${plant.icon} ${plant.name} · ${gardenStats(state).status}`;
   }).catch(() => {});
 
   notesLoad().then(({ rows }) => {
     if (!home.isConnected) return;
-    const sub = document.getElementById("home-notes-sub");
-    if (sub) sub.textContent = rows.length ? `已记下 ${rows.length} 笔` : "只给自己看的小日记";
+    if (notesSub) notesSub.textContent = rows.length ? `已记下 ${rows.length} 笔` : "只给自己看的小日记";
   }).catch(() => {});
 }
 
@@ -2724,9 +2711,6 @@ async function loadLetters() {
   const { data, count } = await query.range(start, end);
   lettersTotal = count || 0;
   allLetterData = data;
-  if (filterType === "other") {
-    try { localStorage.setItem(homeLettersSeenKey(), new Date().toISOString()); } catch (_) {}
-  }
   await loadUsernames((data || []).map(l => l.sender_id));
 
   // 如果当前页没数据了，回退到上一页
@@ -3262,7 +3246,7 @@ async function hardDelete(id) {
 }
 
 // ======================
-// 年度信笺回顾（仅 12 月 / 1 月出现提示）
+// 我的年度报告（仅 12 月 / 1 月出现提示）
 // ======================
 const REVIEW_KEYWORDS = ["想你", "晚安", "早上好", "今天", "天气", "好好吃饭", "见面", "抱抱", "爱你", "辛苦了", "开心", "下雨", "月亮", "想见你", "慢慢来"];
 
@@ -3277,7 +3261,7 @@ function defaultReviewYear() {
 }
 
 function reviewSeenKey(year) {
-  return `year-review-seen:${currentUserId || "guest"}:${currentRoom || "none"}:${year}`;
+  return `year-review-seen:${currentUserId || "guest"}:${year}`;
 }
 
 function letterPlainText(content) {
@@ -3298,8 +3282,8 @@ async function showYearReviewDialog(year) {
     <div class="review-head">
       <button type="button" class="review-year-btn" id="review-prev">‹ 上一年</button>
       <div class="review-head-title">
-        <span class="review-kicker">年度信笺回顾</span>
-        <h3 id="review-title">我们的 ${targetYear}</h3>
+        <span class="review-kicker">我的年度报告</span>
+        <h3 id="review-title">我的 ${targetYear}</h3>
       </div>
       <button type="button" class="review-year-btn" id="review-next">下一年 ›</button>
     </div>
@@ -3386,8 +3370,8 @@ async function showYearReviewDialog(year) {
   }, { passive: true });
   try {
     const { data, error } = await client.from("letters")
-      .select("id, content, created_at, sender_id, sender")
-      .eq("room_code", currentRoom)
+      .select("id, content, created_at")
+      .eq("sender_id", currentUserId)
       .eq("is_deleted", false)
       .gte("created_at", new Date(targetYear, 0, 1).toISOString())
       .lt("created_at", new Date(targetYear + 1, 0, 1).toISOString())
@@ -3397,11 +3381,10 @@ async function showYearReviewDialog(year) {
 
     const rows = data || [];
     if (!rows.length) {
-      stage.innerHTML = `<div class="review-empty">📭<p>${targetYear} 年还没有留下信</p><span>点「上一年」翻翻别的年份</span></div>`;
+      stage.innerHTML = `<div class="review-empty">📭<p>${targetYear} 年还没有写下信</p><span>点「上一年」翻翻别的年份</span></div>`;
       return;
     }
 
-    const isMine = r => r.sender_id ? r.sender_id === currentUserId : r.sender === (currentProfile?.email || "");
     const dates = rows.map(r => {
       const d = r.created_at ? new Date(r.created_at) : null;
       return d && !isNaN(d.getTime()) ? d : null;
@@ -3410,15 +3393,10 @@ async function showYearReviewDialog(year) {
       ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
       : "");
     const monthCounts = Array(12).fill(0);
-    const myDays = new Set(), taDays = new Set();
     rows.forEach((r, i) => {
       const d = dates[i];
-      if (!d) return;
-      monthCounts[d.getMonth()]++;
-      (isMine(r) ? myDays : taDays).add(dayKeys[i]);
+      if (d) monthCounts[d.getMonth()]++;
     });
-    const bothDays = [...myDays].filter(k => taDays.has(k)).length;
-    const mineCount = rows.filter(isMine).length;
     const longest = rows.reduce((best, r) => {
       const len = letterPlainText(r.content).length;
       return !best || len > best.len ? { len, letter: r } : best;
@@ -3449,6 +3427,11 @@ async function showYearReviewDialog(year) {
     for (let i = 1; i < uniqueDays.length; i++) {
       maxGap = Math.max(maxGap, Math.round((uniqueDays[i] - uniqueDays[i - 1]) / 86400000));
     }
+    let maxStreak = 0, curStreak = 0;
+    for (let i = 0; i < uniqueDays.length; i++) {
+      curStreak = (i > 0 && uniqueDays[i] - uniqueDays[i - 1] === 86400000) ? curStreak + 1 : 1;
+      maxStreak = Math.max(maxStreak, curStreak);
+    }
     const allText = rows.map(r => letterPlainText(r.content)).join(" ");
     const topWords = REVIEW_KEYWORDS
       .map(k => ({ k, n: allText.split(k).length - 1 }))
@@ -3460,7 +3443,7 @@ async function showYearReviewDialog(year) {
     const writeDays = new Set(dayKeys.filter(Boolean)).size;
     let badge = "🌿 慢慢写的人";
     if (nightCount >= 5) badge = "🌙 深夜写信人";
-    if (bothDays >= 3 && bothDays >= Math.round(writeDays * 0.5)) badge = "💌 双向奔赴";
+    if (writeDays >= 100) badge = "✍️ 日日不落";
     if (rows.length >= 100) badge = "✉️ 纸短情长";
     const excerpt = letterPlainText(longest.letter.content).slice(0, 80);
 
@@ -3473,8 +3456,8 @@ async function showYearReviewDialog(year) {
     slides = [
       `<div class="review-page review-page-cover">
         <div class="review-hero">
-          <span class="review-hero-kicker">${targetYear} 年度信笺</span>
-          <div class="review-hero-main">这一年，我们一共写了 <strong>${rows.length}</strong> 封信</div>
+          <span class="review-hero-kicker">${targetYear} 我的年度</span>
+          <div class="review-hero-main">这一年，我写下了 <strong>${rows.length}</strong> 封信</div>
           <span class="review-badge">${badge}</span>
         </div>
         <p class="review-next-hint">点「下一页」，慢慢翻一翻这一年 →</p>
@@ -3483,21 +3466,20 @@ async function showYearReviewDialog(year) {
         <div class="review-page-label">01 / 关于数量</div>
         <div class="review-page-title">一纸一纸，攒成了这一年</div>
         <div class="review-stats">
-          <div class="review-stat"><strong>${mineCount}</strong><span>我寄出</span></div>
-          <div class="review-stat"><strong>${rows.length - mineCount}</strong><span>TA 寄来</span></div>
+          <div class="review-stat"><strong>${rows.length}</strong><span>写下的信</span></div>
           <div class="review-stat"><strong>${writeDays}</strong><span>写信天数</span></div>
-          <div class="review-stat"><strong>${bothDays}</strong><span>同日互信</span></div>
-          <div class="review-stat"><strong>${nightCount}</strong><span>深夜来信</span></div>
+          <div class="review-stat"><strong>${nightCount}</strong><span>深夜写信</span></div>
+          <div class="review-stat"><strong>${maxStreak}</strong><span>最长连写</span></div>
         </div>
-        <p class="review-page-note">${bothDays ? `有 ${bothDays} 天，我们在同一天给彼此写了信。` : "每一封信，都各自被认真收好。"}</p>
+        <p class="review-page-note">${maxStreak ? `最长曾连续 ${maxStreak} 天提笔，把想说的话慢慢写下来。` : "每一封信，都各自被认真收好。"}</p>
       </div>`,
       `<div class="review-page">
         <div class="review-page-label">02 / 关于时间</div>
         <div class="review-page-title">那些不着急的时刻</div>
         <div class="review-fun-grid">
-          <div class="review-fun-card"><span>🌙</span><strong>${lateDesc}</strong><small>最晚的一封信</small></div>
-          <div class="review-fun-card"><span>⏰</span><strong>${earlyDesc}</strong><small>最早的一封信</small></div>
-          <div class="review-fun-card"><span>📅</span><strong>${busyDayLabel}</strong><small>最密集的一天</small></div>
+          <div class="review-fun-card"><span>🌙</span><strong>${lateDesc}</strong><small>最晚的一次提笔</small></div>
+          <div class="review-fun-card"><span>⏰</span><strong>${earlyDesc}</strong><small>最早的一次提笔</small></div>
+          <div class="review-fun-card"><span>📅</span><strong>${busyDayLabel}</strong><small>写得最多的一天</small></div>
           <div class="review-fun-card"><span>⏳</span><strong>${maxGap ? maxGap + " 天" : "—"}</strong><small>最长的一段沉默</small></div>
         </div>
       </div>`,
@@ -3505,7 +3487,7 @@ async function showYearReviewDialog(year) {
         <div class="review-page-label">03 / 关于字句</div>
         <div class="review-page-title">信里最常出现的</div>
         <div class="review-fun-grid">
-          <div class="review-fun-card review-fun-wide"><span>💬</span><strong>${topWords || "每一句都独一份"}</strong><small>这一年说得最多</small></div>
+          <div class="review-fun-card review-fun-wide"><span>💬</span><strong>${topWords || "每一句都独一份"}</strong><small>这一年写得最多</small></div>
         </div>
         <div class="review-section review-highlights">
           <div class="review-highlight">
@@ -3521,7 +3503,7 @@ async function showYearReviewDialog(year) {
         <div class="review-chart">${bars}</div>
         <div class="review-section review-highlights">
           <div class="review-highlight">
-            <span class="review-highlight-label">最忙的月份</span>
+            <span class="review-highlight-label">写得最忙的月份</span>
             <strong>${maxMonth ? busiestMonths.join("、") + " 月 · " + maxMonth + " 封" : "—"}</strong>
           </div>
           <div class="review-highlight">
@@ -3532,8 +3514,8 @@ async function showYearReviewDialog(year) {
       </div>`,
       `<div class="review-page review-page-end">
         <div class="review-end-icon">✉️</div>
-        <div class="review-page-title">${targetYear}，谢谢你一直都在</div>
-        <p class="review-foot">愿往后的每一年，都还有信可翻。</p>
+        <div class="review-page-title">${targetYear}，谢谢你一直认真写下来</div>
+        <p class="review-foot">愿往后的每一年，都还有话想说。</p>
         <button type="button" class="review-replay" id="review-replay">从第一页再看一遍</button>
       </div>`
     ];
@@ -3630,6 +3612,7 @@ function gardenStats(state) {
 }
 
 async function showGardenDialog() {
+  if (!currentRoom) return showToast("请先选聊天室，再一起养盆栽", "error");
   if (document.querySelector(".garden-overlay")) return;
   let { state, cloud } = await gardenLoad();
 
@@ -3852,6 +3835,7 @@ function noteTimeLabel(iso) {
 }
 
 async function showNotesDialog() {
+  if (!currentRoom) return showToast("请先选聊天室，再记随手记", "error");
   if (document.querySelector(".notes-overlay")) return;
   let { rows, cloud } = await notesLoad();
   let shareDraft = false;

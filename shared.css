@@ -1635,7 +1635,7 @@ body.has-sidebar .bottom-nav {
   font-size: 13px;
 }
 
-/* ========== 年度信笺回顾 ========== */
+/* ========== 我的年度报告 ========== */
 .review-box {
   position: relative;
   max-width: 440px;
@@ -1851,7 +1851,7 @@ body.has-sidebar .bottom-nav {
 
 .review-stats {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
   margin-top: 12px;
 }
