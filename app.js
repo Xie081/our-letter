@@ -2342,6 +2342,7 @@ async function sendLetter() {
     if (error) return showToast("发送失败：" + error.message, "error");
 
     localStorage.removeItem(draftKey());
+    rememberLetterYear(new Date().getFullYear());
     document.getElementById("content").value = "";
     playSendAnimation();
     showToast("信件已寄出", "success");
@@ -2366,30 +2367,45 @@ function updateFilterButtons() {
   document.getElementById("btn-filter-other")?.classList.toggle("active", filterType === "other");
 }
 
-// 按本机时区统计信件年份，生成年份筛选条
-async function loadYearFilter() {
+// 年份选项按房间缓存在本机，先渲染缓存再后台刷新，避免每次进页面都串行等一次全量查询
+function yearCacheKey() { return "letterYears_" + currentRoom; }
+
+function getCachedYears() {
+  try {
+    const raw = localStorage.getItem(yearCacheKey());
+    const arr = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr) ? arr.map(String).filter(y => /^\d{4}$/.test(y)) : [];
+  } catch (_) { return []; }
+}
+
+function rememberLetterYear(y) {
+  const years = getCachedYears();
+  const key = String(y);
+  if (!years.includes(key)) {
+    const next = [...years, key].sort((a, b) => Number(b) - Number(a));
+    try { localStorage.setItem(yearCacheKey(), JSON.stringify(next)); } catch (_) {}
+  }
+}
+
+function updateYearButtons() {
+  document.querySelectorAll("#year-filter button").forEach(btn => {
+    btn.classList.toggle("active", btn.dataset.year === selectedYear);
+  });
+}
+
+function renderYearButtons(years) {
   const bar = document.getElementById("year-filter");
   if (!bar) return;
-  let years = [];
-  try {
-    const { data, error } = await client.from("letters")
-      .select("created_at")
-      .eq("is_deleted", false)
-      .eq("room_code", currentRoom);
-    if (error) throw error;
-    const set = new Set();
-    (data || []).forEach(r => {
-      if (!r.created_at) return;
-      const d = new Date(r.created_at);
-      if (!isNaN(d.getTime())) set.add(d.getFullYear());
-    });
-    years = Array.from(set).sort((a, b) => b - a);
-    if (selectedYear !== "all" && !years.includes(Number(selectedYear))) selectedYear = "all";
-  } catch (_) {
-    years = [];
+  if (selectedYear !== "all" && !years.includes(selectedYear)) selectedYear = "all";
+  const options = ["all", ...years];
+  const signature = options.join(",");
+  if (bar.dataset.signature === signature && bar.children.length) {
+    updateYearButtons();
+    return;
   }
+  bar.dataset.signature = signature;
   bar.innerHTML = "";
-  ["all", ...years.map(String)].forEach(opt => {
+  options.forEach(opt => {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.dataset.year = opt;
@@ -2406,17 +2422,39 @@ async function loadYearFilter() {
   });
 }
 
-function updateYearButtons() {
-  document.querySelectorAll("#year-filter button").forEach(btn => {
-    btn.classList.toggle("active", btn.dataset.year === selectedYear);
-  });
+async function loadYearFilter() {
+  const cached = getCachedYears();
+  renderYearButtons(cached);
+  try {
+    const { data, error } = await client.from("letters")
+      .select("created_at")
+      .eq("is_deleted", false)
+      .eq("room_code", currentRoom);
+    if (error) throw error;
+    const set = new Set();
+    (data || []).forEach(r => {
+      if (!r.created_at) return;
+      const d = new Date(r.created_at);
+      if (!isNaN(d.getTime())) set.add(String(d.getFullYear()));
+    });
+    const years = Array.from(set).sort((a, b) => Number(b) - Number(a));
+    try { localStorage.setItem(yearCacheKey(), JSON.stringify(years)); } catch (_) {}
+    renderYearButtons(years);
+  } catch (_) {
+    // 网络异常时保留缓存年份条，不影响信件列表
+  }
 }
 
 async function loadLetters() {
-  const { data: { user } } = await client.auth.getUser();
+  // checkAuth() 已取过登录态，这里优先复用，少一次 auth.getUser 往返
+  let user = currentProfile?.id ? { id: currentProfile.id, email: currentProfile.email || "" } : null;
+  if (!user) {
+    const { data: { user: authUser } } = await client.auth.getUser();
+    user = authUser;
+  }
   if (!user) return showToast("登录已过期，请重新登录", "error");
 
-  await loadYearFilter();
+  loadYearFilter();
 
   let query = client.from("letters")
     .select("*", { count: "exact" })
