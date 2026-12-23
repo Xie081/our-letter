@@ -1451,3 +1451,227 @@ body.has-sidebar .bottom-nav {
 .poem-line {
   margin: 0;
 }
+
+/* ========== 生活角落 ========== */
+.life-box {
+  position: relative;
+  max-width: 420px;
+  padding: 24px 22px 20px;
+}
+
+.life-close {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  border: none;
+}
+
+.life-tabs {
+  display: flex;
+  gap: 8px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border-light);
+}
+
+.life-tab {
+  flex: 1;
+  width: auto;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border-light);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.life-tab.active {
+  background: var(--bg-body);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.life-hint {
+  margin: 14px 0 12px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.6;
+}
+
+.life-weather-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.life-weather-card {
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--bg-body);
+  border: 1px solid var(--border-light);
+}
+
+.life-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.life-edit {
+  width: auto;
+  margin: 0;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-light);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.life-card-body {
+  min-height: 92px;
+  padding-top: 10px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.6;
+}
+
+.life-city-name {
+  font-size: 13px;
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.life-temp-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 4px 0;
+}
+
+.life-temp {
+  font-size: 28px;
+  font-weight: 600;
+  color: var(--text-primary);
+  line-height: 1.2;
+}
+
+.life-desc {
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.life-temp-sub {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.life-city-input {
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 6px 8px;
+  font-size: 13px;
+}
+
+.life-city-ok {
+  width: auto;
+  margin: 0;
+  padding: 4px 12px;
+  align-self: flex-start;
+  border-radius: 8px;
+  font-size: 12px;
+}
+
+.life-refresh-row {
+  display: flex;
+  justify-content: center;
+  margin-top: 14px;
+}
+
+.life-food-result {
+  margin-top: 18px;
+  padding: 20px 12px;
+  border-radius: 14px;
+  background: var(--bg-body);
+  text-align: center;
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: 1px;
+}
+
+.life-food-actions {
+  display: flex;
+  justify-content: center;
+  margin-top: 12px;
+}
+
+.life-roll {
+  width: auto;
+  margin: 0;
+  padding: 8px 22px;
+  border-radius: 999px;
+  font-size: 14px;
+}
+
+.life-roll:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.life-food-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 150px;
+  overflow-y: auto;
+}
+
+.life-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: var(--bg-body);
+  border: 1px solid var(--border-light);
+  font-size: 12px;
+}
+
+.life-chip button {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  padding: 0 2px;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.life-food-add {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.life-food-add input {
+  flex: 1;
+  margin: 0;
+  padding: 7px 10px;
+  font-size: 13px;
+}
+
+.life-food-add button {
+  width: auto;
+  margin: 0;
+  padding: 7px 14px;
+  border-radius: 10px;
+  font-size: 13px;
+}

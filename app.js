@@ -505,6 +505,9 @@ function initSidebar() {
       <a href="recycle.html" data-page="recycle"><span>🗑️</span>回收站</a>
     </nav>
     <div class="sidebar-footer">
+      <button type="button" class="sidebar-theme" id="sidebar-life">
+        <span>🧺 生活角落</span>
+      </button>
       <button type="button" class="sidebar-theme" id="sidebar-poem">
         <span>📜 每日一诗</span><span class="fortune-dot" id="poem-dot"></span>
       </button>
@@ -544,6 +547,10 @@ function initSidebar() {
   sidebar.querySelector("#sidebar-switch-room").addEventListener("click", () => {
     closeSidebar();
     switchRoom();
+  });
+  sidebar.querySelector("#sidebar-life").addEventListener("click", () => {
+    closeSidebar();
+    showLifeDialog();
   });
   sidebar.querySelector("#sidebar-poem").addEventListener("click", () => {
     closeSidebar();
@@ -1510,6 +1517,308 @@ function showPoemDialog() {
   document.body.appendChild(overlay);
   localStorage.setItem("poem-seen-" + (currentUserId || "guest"), fortuneDateKey());
   refreshPoemDot();
+}
+
+// ======================
+// 生活角落（两地天气 + 今天吃什么，本地设置、联网天气）
+// ======================
+const LIFE_WMO = {
+  0: ["☀️", "晴"], 1: ["🌤", "晴间多云"], 2: ["⛅", "多云"], 3: ["☁️", "阴"],
+  45: ["🌫", "雾"], 48: ["🌫", "雾凇"],
+  51: ["🌦", "毛毛雨"], 53: ["🌦", "小雨"], 55: ["🌧", "中雨"],
+  56: ["🌧", "冻雨"], 57: ["🌧", "冻雨"],
+  61: ["🌧", "小雨"], 63: ["🌧", "中雨"], 65: ["🌧", "大雨"],
+  66: ["🌧", "冻雨"], 67: ["🌧", "冻雨"],
+  71: ["🌨", "小雪"], 73: ["❄️", "中雪"], 75: ["❄️", "大雪"], 77: ["🌨", "米雪"],
+  80: ["🌦", "阵雨"], 81: ["🌧", "强阵雨"], 82: ["⛈", "暴雨"],
+  85: ["🌨", "阵雪"], 86: ["❄️", "强阵雪"],
+  95: ["⛈", "雷阵雨"], 96: ["⛈", "雷暴冰雹"], 99: ["⛈", "强雷暴冰雹"]
+};
+const LIFE_DEFAULT_FOODS = [
+  "火锅", "麻辣烫", "拉面", "牛肉面", "日料", "烧烤", "烤鱼", "家常炒菜",
+  "饺子", "馄饨", "煲仔饭", "螺蛳粉", "酸菜鱼", "黄焖鸡", "汉堡", "披萨",
+  "泰餐", "韩餐", "轻食沙拉", "粥配小菜", "砂锅", "冒菜", "炒饭", "随便点外卖"
+];
+
+function lifeLoadState() {
+  try {
+    const s = JSON.parse(localStorage.getItem("life-tools-v1") || "{}");
+    return {
+      cities: s.cities || { me: null, ta: null },
+      foods: Array.isArray(s.foods) && s.foods.length ? s.foods : LIFE_DEFAULT_FOODS.slice()
+    };
+  } catch (_) {
+    return { cities: { me: null, ta: null }, foods: LIFE_DEFAULT_FOODS.slice() };
+  }
+}
+
+function lifeSaveState(state) {
+  try { localStorage.setItem("life-tools-v1", JSON.stringify(state)); } catch (_) {}
+}
+
+async function lifeGeocode(name) {
+  const url = "https://geocoding-api.open-meteo.com/v1/search?name=" + encodeURIComponent(name)
+    + "&count=1&language=zh&format=json";
+  const data = await fortuneFetch(url, 6000);
+  const r = data?.results?.[0];
+  return r ? { name: r.name, lat: r.latitude, lon: r.longitude } : null;
+}
+
+async function lifeGetWeather(city) {
+  const cacheKey = `life-weather-${city.lat.toFixed(2)},${city.lon.toFixed(2)}`;
+  try {
+    const cached = JSON.parse(localStorage.getItem(cacheKey) || "null");
+    if (cached && Date.now() - cached.ts < 30 * 60 * 1000) return cached.data;
+  } catch (_) {}
+  const url = `https://api.open-meteo.com/v1/forecast?latitude=${city.lat}&longitude=${city.lon}`
+    + "&current=temperature_2m,apparent_temperature,weather_code"
+    + "&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1";
+  const data = await fortuneFetch(url, 6000);
+  const cur = data?.current;
+  if (!cur || typeof cur.temperature_2m !== "number") throw new Error("天气数据为空");
+  const w = LIFE_WMO[cur.weather_code] || ["🌡", "未知"];
+  const result = {
+    temp: Math.round(cur.temperature_2m),
+    feel: Math.round(cur.apparent_temperature),
+    icon: w[0],
+    desc: w[1],
+    high: Math.round(data?.daily?.temperature_2m_max?.[0]),
+    low: Math.round(data?.daily?.temperature_2m_min?.[0])
+  };
+  try { localStorage.setItem(cacheKey, JSON.stringify({ ts: Date.now(), data: result })); } catch (_) {}
+  return result;
+}
+
+function showLifeDialog() {
+  if (document.querySelector(".life-overlay")) return;
+  const state = lifeLoadState();
+
+  const overlay = document.createElement("div");
+  overlay.className = "profile-overlay life-overlay";
+  const box = document.createElement("div");
+  box.className = "profile-box life-box";
+  box.innerHTML = `
+    <button type="button" class="profile-close life-close" aria-label="关闭">×</button>
+    <div class="life-tabs">
+      <button type="button" class="life-tab active" data-tab="weather">🌤 两地天气</button>
+      <button type="button" class="life-tab" data-tab="food">🍜 今天吃什么</button>
+    </div>
+    <div class="life-panel" id="life-panel-weather">
+      <p class="life-hint">各自填一座城市，看看两边的天气。城市名保存在本设备。</p>
+      <div class="life-weather-grid" id="life-weather-grid"></div>
+      <div class="life-refresh-row">
+        <button type="button" class="fortune-redraw" id="life-weather-refresh">刷新天气</button>
+      </div>
+    </div>
+    <div class="life-panel" id="life-panel-food" style="display:none;">
+      <div class="life-food-result" id="life-food-result">今天吃点什么呢？</div>
+      <div class="life-food-actions">
+        <button type="button" class="life-roll" id="life-food-roll">帮我选一个</button>
+      </div>
+      <p class="life-hint">候选菜单（点 × 删除，下方可添加）</p>
+      <div class="life-food-chips" id="life-food-chips"></div>
+      <div class="life-food-add">
+        <input type="text" id="life-food-input" placeholder="加一道想吃的…" maxlength="16">
+        <button type="button" id="life-food-add-btn">添加</button>
+      </div>
+      <div class="life-refresh-row">
+        <button type="button" class="fortune-redraw" id="life-food-reset">恢复默认菜单</button>
+      </div>
+    </div>
+  `;
+  box.querySelector(".life-close").addEventListener("click", () => overlay.remove());
+  overlay.addEventListener("click", (e) => { if (e.target === overlay) overlay.remove(); });
+
+  box.querySelectorAll(".life-tab").forEach(tab => {
+    tab.addEventListener("click", () => {
+      box.querySelectorAll(".life-tab").forEach(t => t.classList.toggle("active", t === tab));
+      box.querySelector("#life-panel-weather").style.display = tab.dataset.tab === "weather" ? "block" : "none";
+      box.querySelector("#life-panel-food").style.display = tab.dataset.tab === "food" ? "block" : "none";
+    });
+  });
+
+  // 天气卡片
+  const grid = box.querySelector("#life-weather-grid");
+  const renderWeatherCards = () => {
+    grid.textContent = "";
+    [["me", "我的城市"], ["ta", "TA 的城市"]].forEach(([key, label]) => {
+      const card = document.createElement("div");
+      card.className = "life-weather-card";
+      const head = document.createElement("div");
+      head.className = "life-card-head";
+      const title = document.createElement("span");
+      title.textContent = label;
+      const edit = document.createElement("button");
+      edit.type = "button";
+      edit.className = "life-edit";
+      edit.textContent = state.cities[key] ? "更换" : "设置";
+      head.append(title, edit);
+      const body = document.createElement("div");
+      body.className = "life-card-body";
+      body.textContent = state.cities[key] ? "读取中…" : "还没有设置城市";
+      card.append(head, body);
+
+      edit.addEventListener("click", async () => {
+        const input = document.createElement("input");
+        input.type = "text";
+        input.placeholder = "输入城市名，如 北京";
+        input.value = state.cities[key]?.name || "";
+        input.className = "life-city-input";
+        body.textContent = "";
+        body.append(input);
+        const ok = document.createElement("button");
+        ok.type = "button";
+        ok.className = "life-city-ok";
+        ok.textContent = "确定";
+        body.append(ok);
+        input.focus();
+        const save = async () => {
+          const name = input.value.trim();
+          if (!name) return showToast("请输入城市名", "error");
+          ok.disabled = true;
+          ok.textContent = "查询中…";
+          try {
+            const city = await lifeGeocode(name);
+            if (!city) return showToast("没找到这座城市，换个写法试试", "error");
+            state.cities[key] = city;
+            lifeSaveState(state);
+            edit.textContent = "更换";
+            await renderOne(key, body);
+          } catch (_) {
+            showToast("城市查询失败，请稍后重试", "error");
+          } finally {
+            ok.disabled = false;
+            ok.textContent = "确定";
+          }
+        };
+        ok.addEventListener("click", save);
+        input.addEventListener("keydown", (e) => { if (e.key === "Enter") save(); });
+      });
+
+      grid.appendChild(card);
+      renderOne(key, body);
+    });
+  };
+
+  const renderOne = async (key, body) => {
+    const city = state.cities[key];
+    if (!city) { body.textContent = "还没有设置城市"; return; }
+    try {
+      const w = await lifeGetWeather(city);
+      if (!body.isConnected) return;
+      body.textContent = "";
+      const cityEl = document.createElement("div");
+      cityEl.className = "life-city-name";
+      cityEl.textContent = city.name;
+      const main = document.createElement("div");
+      main.className = "life-temp-row";
+      const temp = document.createElement("span");
+      temp.className = "life-temp";
+      temp.textContent = w.temp + "°";
+      const desc = document.createElement("span");
+      desc.className = "life-desc";
+      desc.textContent = w.icon + " " + w.desc;
+      main.append(temp, desc);
+      const sub = document.createElement("div");
+      sub.className = "life-temp-sub";
+      sub.textContent = `体感 ${w.feel}° · 今日 ${w.low}° ~ ${w.high}°`;
+      body.append(cityEl, main, sub);
+    } catch (_) {
+      body.textContent = city.name + "：天气暂时拿不到，点「刷新天气」再试";
+    }
+  };
+
+  box.querySelector("#life-weather-refresh").addEventListener("click", (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    btn.textContent = "刷新中…";
+    const cards = grid.querySelectorAll(".life-weather-card");
+    const bodies = [cards[0]?.querySelector(".life-card-body"), cards[1]?.querySelector(".life-card-body")];
+    Promise.all([renderOne("me", bodies[0]), renderOne("ta", bodies[1])]).finally(() => {
+      btn.disabled = false;
+      btn.textContent = "刷新天气";
+    });
+  });
+  renderWeatherCards();
+
+  // 今天吃什么
+  const chipsEl = box.querySelector("#life-food-chips");
+  const resultEl = box.querySelector("#life-food-result");
+  const renderChips = () => {
+    chipsEl.textContent = "";
+    state.foods.forEach((food, idx) => {
+      const chip = document.createElement("span");
+      chip.className = "life-chip";
+      const text = document.createElement("span");
+      text.textContent = food;
+      const del = document.createElement("button");
+      del.type = "button";
+      del.textContent = "×";
+      del.setAttribute("aria-label", "删除 " + food);
+      del.addEventListener("click", () => {
+        state.foods.splice(idx, 1);
+        lifeSaveState(state);
+        renderChips();
+      });
+      chip.append(text, del);
+      chipsEl.appendChild(chip);
+    });
+    if (!state.foods.length) {
+      const empty = document.createElement("span");
+      empty.className = "life-hint";
+      empty.textContent = "菜单空啦，下面加几道吧";
+      chipsEl.appendChild(empty);
+    }
+  };
+  renderChips();
+
+  const addFood = () => {
+    const input = box.querySelector("#life-food-input");
+    const val = input.value.trim();
+    if (!val) return;
+    if (state.foods.includes(val)) return showToast("这道已经在菜单里了", "error");
+    state.foods.push(val);
+    lifeSaveState(state);
+    input.value = "";
+    renderChips();
+  };
+  box.querySelector("#life-food-add-btn").addEventListener("click", addFood);
+  box.querySelector("#life-food-input").addEventListener("keydown", (e) => { if (e.key === "Enter") addFood(); });
+  box.querySelector("#life-food-reset").addEventListener("click", () => {
+    state.foods = LIFE_DEFAULT_FOODS.slice();
+    lifeSaveState(state);
+    renderChips();
+    showToast("已恢复默认菜单", "success");
+  });
+
+  let rolling = null;
+  let lastPick = "";
+  box.querySelector("#life-food-roll").addEventListener("click", (e) => {
+    if (rolling) return;
+    const pool = state.foods;
+    if (!pool.length) return showToast("先加几道想吃的吧", "error");
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    let steps = 0;
+    rolling = setInterval(() => {
+      resultEl.textContent = pool[Math.floor(Math.random() * pool.length)] + " ?";
+      steps++;
+      if (steps >= 10) {
+        clearInterval(rolling);
+        rolling = null;
+        let pick = pool[Math.floor(Math.random() * pool.length)];
+        if (pool.length > 1 && pick === lastPick) {
+          pick = pool[(pool.indexOf(pick) + 1) % pool.length];
+        }
+        lastPick = pick;
+        resultEl.textContent = "就吃「" + pick + "」吧";
+        btn.disabled = false;
+      }
+    }, 65);
+  });
+
+  overlay.appendChild(box);
+  document.body.appendChild(overlay);
 }
 
 // 显示重置密码界面：隐藏登录/注册相关元素，只留新密码输入
