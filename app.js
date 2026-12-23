@@ -505,6 +505,12 @@ function initSidebar() {
       <a href="recycle.html" data-page="recycle"><span>🗑️</span>回收站</a>
     </nav>
     <div class="sidebar-footer">
+      <button type="button" class="sidebar-theme" id="sidebar-poem">
+        <span>📜 每日一诗</span><span class="fortune-dot" id="poem-dot"></span>
+      </button>
+      <button type="button" class="sidebar-theme" id="sidebar-fortune">
+        <span>🎋 今日小签</span><span class="fortune-dot" id="fortune-dot"></span>
+      </button>
       <button type="button" class="sidebar-theme" id="sidebar-theme">🌙 暗黑模式</button>
     </div>
   `;
@@ -539,6 +545,14 @@ function initSidebar() {
     closeSidebar();
     switchRoom();
   });
+  sidebar.querySelector("#sidebar-poem").addEventListener("click", () => {
+    closeSidebar();
+    showPoemDialog();
+  });
+  sidebar.querySelector("#sidebar-fortune").addEventListener("click", () => {
+    closeSidebar();
+    showFortuneDialog();
+  });
   sidebar.querySelector("#sidebar-theme").addEventListener("click", () => {
     document.getElementById("darkToggle")?.click();
   });
@@ -571,6 +585,8 @@ function updateSidebar() {
   if (emailEl) emailEl.textContent = currentProfile?.email || "";
   const themeBtn = sidebar.querySelector("#sidebar-theme");
   if (themeBtn) themeBtn.textContent = document.body.classList.contains("dark-mode") ? "☀️ 亮色模式" : "🌙 暗黑模式";
+  refreshPoemDot();
+  refreshFortuneDot();
 }
 
 function showSidebar() {
@@ -822,6 +838,672 @@ async function showChangeEmailDialog() {
   box.append(title, input, actions);
   overlay.appendChild(box);
   document.body.appendChild(overlay);
+}
+
+// ======================
+// 每日运势小签（按日期 + 用户稳定生成，只看自己的）
+// ======================
+const FORTUNE_YI = [
+  "睡个懒觉", "回一条拖了很久的消息", "喝一杯热饮", "把桌面收拾干净", "出门走走",
+  "给自己买点小零食", "听一首老歌", "早点休息", "认真吃一顿饭", "写下今天的心情",
+  "晒晒太阳", "翻翻从前的照片", "和喜欢的人多聊两句", "把没看完的书翻一页", "慢一点做决定",
+  "整理手机相册", "给绿植浇浇水", "试试没吃过的东西", "允许自己发一会儿呆", "说一句谢谢",
+  "换一条回家的路", "把想说的话写下来", "留十分钟什么都不做", "夸夸自己", "看一场落日"
+];
+const FORTUNE_JI = [
+  "临时改计划", "深夜做决定", "空腹喝咖啡", "反复刷手机", "和自己在意的人赌气",
+  "把话憋在心里", "赶时间赶得太急", "熬夜", "答应做不到的请求", "纠结昨天的聊天记录",
+  "急着下结论", "一边吃饭一边工作", "过度在意别人的评价", "反复翻旧账", "给自己太大压力",
+  "冲动下单", "把所有事都排满", "忘了喝水", "把今天的不顺带进明天", "忽略身体的提醒"
+];
+const FORTUNE_COLORS = [
+  ["雾蓝", "#8fa9bd"], ["米杏", "#e3d2b4"], ["苔绿", "#8b9d83"], ["藕粉", "#d9b2ad"],
+  ["暮紫", "#a695b8"], ["琥珀", "#c99a5b"], ["烟灰", "#9a9a9a"], ["薄樱", "#e6b9c2"],
+  ["松墨", "#5c6b62"], ["暖橘", "#d99a6c"], ["月白", "#dfe7ec"], ["茶褐", "#9c7c62"]
+];
+const FORTUNE_WORDS = [
+  "今天适合慢一点，好东西都不赶时间。",
+  "不必把所有事都做完，留一点余白给傍晚。",
+  "你惦记的那件小事，今天会有轻轻的回音。",
+  "把注意力放回自己身上，今天会顺遂许多。",
+  "一句温柔的话，比十个周全的道理更有用。",
+  "允许今天只是普通的一天，也很好。",
+  "心里那点犹豫，明天会比你想象中更清楚。",
+  "风会替你把没说出口的话，送到该去的地方。",
+  "照常吃饭，照常睡觉，日子会自己慢慢变好。",
+  "今天遇见的小巧合，值得记一笔。",
+  "别急着赶路，路边也有属于你的风景。",
+  "给自己留一次不被打扰的安静。",
+  "今天适合把复杂的事，拆成很小的一步。",
+  "你比自己以为的更稳当，放心往前走。",
+  "有些等待不是落空，只是时辰还没到。",
+  "把今天过好，就是对明天最好的准备。",
+  "小小的善意会绕一圈，回到你身边。",
+  "今天不妨对自己宽容一点，不必样样周全。",
+  "想起谁，就轻轻记起，不用非得做什么。",
+  "天黑得早一点，也意味着灯亮得更早。"
+];
+const FORTUNE_LEVELS = ["上上签", "上吉", "中吉", "小吉", "平安签"];
+
+function fortuneDateKey() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function fortuneSeed(str) {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function fortuneRand(seed) {
+  return () => {
+    seed |= 0;
+    seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// 本地兜底：断网或接口不可用时照样能翻签
+function getLocalFortune() {
+  const rand = fortuneRand(fortuneSeed(fortuneDateKey() + "|" + (currentUserId || "guest")));
+  const pickSome = (arr, n) => {
+    const copy = arr.slice();
+    for (let i = copy.length - 1; i > 0; i--) {
+      const j = Math.floor(rand() * (i + 1));
+      [copy[i], copy[j]] = [copy[j], copy[i]];
+    }
+    return copy.slice(0, n);
+  };
+  const d = new Date();
+  const week = ["日", "一", "二", "三", "四", "五", "六"][d.getDay()];
+  const color = FORTUNE_COLORS[Math.floor(rand() * FORTUNE_COLORS.length)];
+  return {
+    date: `${d.getFullYear()} 年 ${d.getMonth() + 1} 月 ${d.getDate()} 日 · 星期${week}`,
+    level: FORTUNE_LEVELS[Math.floor(rand() * FORTUNE_LEVELS.length)],
+    yi: pickSome(FORTUNE_YI, 3),
+    ji: pickSome(FORTUNE_JI, 2),
+    color,
+    number: 1 + Math.floor(rand() * 9),
+    word: FORTUNE_WORDS[Math.floor(rand() * FORTUNE_WORDS.length)],
+    online: false
+  };
+}
+
+async function fortuneFetch(url, timeout = 4500, headers = {}) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeout);
+  try {
+    const res = await fetch(url, { signal: ctrl.signal, headers });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function splitAlmanacItems(str, max = 8) {
+  if (!str) return [];
+  return str.split(/[、,，\s]+/).map(s => s.trim()).filter(Boolean).slice(0, max);
+}
+
+// 联网拉取真实黄历 + 每日一言，按天缓存；失败自动回退本地
+async function getDailyFortune() {
+  const key = fortuneDateKey();
+  const cacheKey = "fortune-net-" + key;
+  try {
+    const cached = JSON.parse(localStorage.getItem(cacheKey) || "null");
+    if (cached && cached.date) return cached;
+  } catch (_) {}
+
+  const d = new Date();
+  const y = d.getFullYear(), m = d.getMonth() + 1, day = d.getDate();
+  const week = ["日", "一", "二", "三", "四", "五", "六"][d.getDay()];
+  const local = getLocalFortune();
+
+  const [almanac, dailyQuote] = await Promise.allSettled([
+    fortuneFetch(`https://api.tiax.cn/almanac/?year=${y}&month=${m}&day=${day}`),
+    fortuneFetch("https://dddn.net/api.php?action=today")
+  ]);
+
+  const al = almanac.status === "fulfilled" ? almanac.value : null;
+  const quote = dailyQuote.status === "fulfilled" ? dailyQuote.value : null;
+  if (!al && !quote) return local;
+
+  const fortune = {
+    ...local,
+    date: `${y} 年 ${m} 月 ${day} 日 · 星期${week}`,
+    lunar: al?.["农历日期"] || "",
+    ganzhi: al?.["干支日期"] || "",
+    nayin: al?.["五行纳音"] || "",
+    yi: al?.["宜"] ? splitAlmanacItems(al["宜"]) : local.yi,
+    ji: al?.["忌"] ? splitAlmanacItems(al["忌"], 6) : local.ji,
+    word: quote?.data?.zh || local.word,
+    wordEn: quote?.data?.en || "",
+    online: true
+  };
+  try { localStorage.setItem(cacheKey, JSON.stringify(fortune)); } catch (_) {}
+  return fortune;
+}
+
+// 「再抽一句」：优先从每日一言历史池随机换一句，失败再试一言接口，最后本地兜底
+let fortuneQuotePool = [];
+async function drawFortuneWord(labelEl) {
+  try {
+    if (!fortuneQuotePool.length) {
+      const data = await fortuneFetch("https://dddn.net/api.php?action=history&limit=30");
+      fortuneQuotePool = (data?.data?.items || []).map(item => item.zh).filter(Boolean);
+    }
+    if (fortuneQuotePool.length) {
+      labelEl.textContent = fortuneQuotePool[Math.floor(Math.random() * fortuneQuotePool.length)];
+      return;
+    }
+  } catch (_) {}
+  try {
+    const data = await fortuneFetch("https://v1.hitokoto.cn/?c=d&c=i&max_length=40");
+    if (data?.hitokoto) {
+      labelEl.textContent = data.hitokoto;
+      return;
+    }
+  } catch (_) {}
+  labelEl.textContent = FORTUNE_WORDS[Math.floor(Math.random() * FORTUNE_WORDS.length)];
+}
+
+function refreshFortuneDot() {
+  const dot = document.getElementById("fortune-dot");
+  if (!dot) return;
+  const seen = localStorage.getItem("fortune-seen-" + (currentUserId || "guest"));
+  dot.style.display = seen === fortuneDateKey() ? "none" : "inline-block";
+}
+
+function fortuneEscape(text) {
+  return String(text || "").replace(/[&<>"']/g, ch => (
+    { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]
+  ));
+}
+
+async function showFortuneDialog() {
+  if (document.querySelector(".fortune-overlay")) return;
+
+  const overlay = document.createElement("div");
+  overlay.className = "profile-overlay fortune-overlay";
+  const box = document.createElement("div");
+  box.className = "profile-box fortune-box";
+  box.innerHTML = `
+    <button type="button" class="profile-close fortune-close" aria-label="关闭">×</button>
+    <div class="fortune-head">
+      <span class="fortune-level">今日小签</span>
+      <span class="fortune-date">正在翻签…</span>
+    </div>
+    <div class="fortune-rows">
+      <div class="fortune-row"><span class="fortune-tag fortune-tag-yi">宜</span><span class="fortune-items fortune-loading">…</span></div>
+      <div class="fortune-row"><span class="fortune-tag fortune-tag-ji">忌</span><span class="fortune-items fortune-loading">…</span></div>
+      <div class="fortune-row"><span class="fortune-tag fortune-tag-luck">运</span><span class="fortune-items fortune-loading">…</span></div>
+    </div>
+    <p class="fortune-word fortune-loading">…</p>
+    <div class="fortune-foot">
+      <button type="button" class="fortune-redraw">再抽一句</button>
+      <span>明天再来翻一张吧</span>
+    </div>
+  `;
+  box.querySelector(".fortune-close").addEventListener("click", () => overlay.remove());
+  overlay.addEventListener("click", (e) => { if (e.target === overlay) overlay.remove(); });
+  overlay.appendChild(box);
+  document.body.appendChild(overlay);
+  localStorage.setItem("fortune-seen-" + (currentUserId || "guest"), fortuneDateKey());
+  refreshFortuneDot();
+
+  const f = await getDailyFortune();
+  if (!overlay.isConnected) return;
+
+  box.querySelector(".fortune-level").textContent = f.level;
+  box.querySelector(".fortune-date").textContent = f.date + (f.lunar ? " · " + f.lunar : "");
+  const rows = box.querySelectorAll(".fortune-row .fortune-items");
+  rows[0].textContent = f.yi.join(" · ");
+  rows[1].textContent = f.ji.join(" · ");
+  rows[2].innerHTML = `<span class="fortune-swatch" style="background:${fortuneEscape(f.color[1])}"></span>${fortuneEscape(f.color[0])}`
+    + `<span class="fortune-divider">｜</span>幸运数字 ${f.number}`;
+  if (f.ganzhi) rows[2].innerHTML += `<span class="fortune-divider">｜</span>${fortuneEscape(f.ganzhi)}`;
+  const wordEl = box.querySelector(".fortune-word");
+  wordEl.textContent = f.word;
+  if (f.wordEn) {
+    const enEl = document.createElement("span");
+    enEl.className = "fortune-word-en";
+    enEl.textContent = f.wordEn;
+    wordEl.appendChild(enEl);
+  }
+  box.querySelectorAll(".fortune-loading").forEach(el => el.classList.remove("fortune-loading"));
+  box.querySelector(".fortune-redraw").addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    btn.textContent = "抽取中…";
+    await drawFortuneWord(wordEl);
+    btn.disabled = false;
+    btn.textContent = "再抽一句";
+  });
+}
+
+// ======================
+// 每日一诗（按当天日期匹配节气 / 节日 / 农历与季节）
+// ======================
+const POEM_TERMS = {
+  "小寒": [
+    { t: "咏廿四气诗·小寒十二月节", a: "唐 · 元稹", l: ["小寒连大吕，欢鹊垒新巢。", "拾食寻河曲，衔紫绕树梢。"], n: "小寒虽冷，喜鹊已开始筑巢，春意悄悄动了起来。" },
+    { t: "小寒食舟中作", a: "唐 · 杜甫", l: ["佳辰强饮食犹寒，隐几萧条戴鹖冠。", "春水船如天上坐，老年花似雾中看。"], n: "岁末天寒，且慢些走，给自己一杯热茶的时间。" }
+  ],
+  "大寒": [
+    { t: "大寒吟", a: "宋 · 邵雍", l: ["旧雪未及消，新雪又拥户。", "阶前冻银床，檐头冰钟乳。"], n: "大寒是一年最冷的时候，也是春天到来前的最后一程。" },
+    { t: "咏廿四气诗·大寒十二月中", a: "唐 · 元稹", l: ["腊酒自盈樽，金炉兽炭温。", "大寒宜近火，无事莫开门。"], n: "炉火温着腊酒，这样冷的天气，正适合窝在屋里。" }
+  ],
+  "立春": [
+    { t: "立春偶成", a: "宋 · 张栻", l: ["律回岁晚冰霜少，春到人间草木知。", "便觉眼前生意满，东风吹水绿参差。"], n: "立春了，风里有了新的意思，草木比人先知道。" },
+    { t: "减字木兰花·立春", a: "宋 · 苏轼", l: ["春牛春杖，无限春风来海上。", "便丐春工，染得桃红似肉红。"], n: "一年从今天起，慢慢染上颜色。" }
+  ],
+  "雨水": [
+    { t: "春夜喜雨", a: "唐 · 杜甫", l: ["好雨知时节，当春乃发生。", "随风潜入夜，润物细无声。"], n: "雨水时节，最温柔的雨总在夜里悄悄落下。" },
+    { t: "初春小雨", a: "唐 · 韩愈", l: ["天街小雨润如酥，草色遥看近却无。", "最是一年春好处，绝胜烟柳满皇都。"], n: "草色将显未显，是一年里最轻盈的几天。" }
+  ],
+  "惊蛰": [
+    { t: "咏廿四气诗·惊蛰二月节", a: "唐 · 元稹", l: ["阳气初惊蛰，韶光大地周。", "桃花开蜀锦，鹰老化春鸠。"], n: "春雷一响，沉睡的万物都伸了个懒腰。" },
+    { t: "春晴泛舟", a: "宋 · 陆游", l: ["儿童莫笑是陈人，湖海春回发兴新。", "雷动风行惊蛰户，天开地辟转鸿钧。"], n: "惊蛰过后，天地都像重新翻开了新的一页。" }
+  ],
+  "春分": [
+    { t: "春分日", a: "宋 · 徐铉", l: ["仲春初四日，春色正中分。", "绿野徘徊月，晴天断续云。"], n: "昼夜平分，春色也正好分在中间。" },
+    { t: "癸丑春分后雪", a: "宋 · 苏轼", l: ["雪入春分省见稀，半开桃李不胜威。", "应惭落地梅花识，却作漫天柳絮飞。"], n: "春分偶遇倒春寒，也算是春天开的小玩笑。" }
+  ],
+  "清明": [
+    { t: "清明", a: "唐 · 杜牧", l: ["清明时节雨纷纷，路上行人欲断魂。", "借问酒家何处有，牧童遥指杏花村。"], n: "清明多雨，适合慢走，也适合想念。" },
+    { t: "苏堤清明即事", a: "宋 · 吴惟信", l: ["梨花风起正清明，游子寻春半出城。", "日暮笙歌收拾去，万株杨柳属流莺。"], n: "梨花风起，趁着天光正好，出去走走吧。" }
+  ],
+  "谷雨": [
+    { t: "七言诗", a: "清 · 郑板桥", l: ["不风不雨正晴和，翠竹亭亭好节柯。", "最爱晚凉佳客至，一壶新茗泡松萝。"], n: "谷雨茶香，是春天留给我们的最后一杯。" },
+    { t: "蝶恋花·春景", a: "宋 · 苏轼", l: ["花褪残红青杏小，燕子飞时，绿水人家绕。", "枝上柳绵吹又少，天涯何处无芳草。"], n: "春将尽，可天涯处处还有青草。" }
+  ],
+  "立夏": [
+    { t: "初夏即事", a: "宋 · 王安石", l: ["石梁茅屋有弯碕，流水溅溅度两陂。", "晴日暖风生麦气，绿阴幽草胜花时。"], n: "立夏之后，绿荫比花开更让人安心。" },
+    { t: "立夏", a: "宋 · 陆游", l: ["赤帜插城扉，东君整驾归。", "泥新巢燕闹，花尽蜜蜂稀。"], n: "春天收拾行李走了，夏天不紧不慢地接了班。" }
+  ],
+  "小满": [
+    { t: "四时田园杂兴·其二", a: "宋 · 范成大", l: ["梅子金黄杏子肥，麦花雪白菜花稀。", "日长篱落无人过，惟有蜻蜓蛱蝶飞。"], n: "小满未满，正是将熟未熟、最有盼头的时候。" },
+    { t: "五绝·小满", a: "宋 · 欧阳修", l: ["夜莺啼绿柳，皓月醒长空。", "最爱垄头麦，迎风笑落红。"], n: "麦穗迎着风，把一整个春天轻轻笑成了夏天。" }
+  ],
+  "芒种": [
+    { t: "时雨", a: "宋 · 范成大", l: ["时雨及芒种，四野皆插秧。", "家家麦饭美，处处菱歌长。"], n: "芒种是忙的季节，也是饭菜最香的季节。" },
+    { t: "芒种后积雨骤冷", a: "宋 · 范成大", l: ["梅霖倾泻九河翻，百渎交流海面宽。", "良苦吴农田下湿，年年披絮插秧寒。"], n: "雨落得认真，秧插得也认真。" }
+  ],
+  "夏至": [
+    { t: "夏至避暑北池", a: "唐 · 韦应物", l: ["昼晷已云极，宵漏自此长。", "未及施政教，所忧变炎凉。"], n: "今天白昼最长，此后夜会一点点变长。" },
+    { t: "晓出净慈寺送林子方", a: "宋 · 杨万里", l: ["毕竟西湖六月中，风光不与四时同。", "接天莲叶无穷碧，映日荷花别样红。"], n: "盛夏的热烈，全在这一片接天的碧绿里。" }
+  ],
+  "小暑": [
+    { t: "咏廿四气诗·小暑六月节", a: "唐 · 元稹", l: ["倏忽温风至，因循小暑来。", "竹喧先觉雨，山暗已闻雷。"], n: "温风一起，盛夏便正式落座了。" },
+    { t: "小池", a: "宋 · 杨万里", l: ["泉眼无声惜细流，树阴照水爱晴柔。", "小荷才露尖尖角，早有蜻蜓立上头。"], n: "再热的夏天，也藏得住这一角清凉。" }
+  ],
+  "大暑": [
+    { t: "大暑", a: "宋 · 曾几", l: ["赤日几时过，清风无处寻。", "经书聊枕籍，瓜李漫浮沉。"], n: "大暑天，沉一沉瓜果，也沉一沉心。" },
+    { t: "西江月·夜行黄沙道中", a: "宋 · 辛弃疾", l: ["稻花香里说丰年，听取蛙声一片。", "七八个星天外，两三点雨山前。"], n: "暑气散后的夜里，稻香和蛙声一起漫过来。" }
+  ],
+  "立秋": [
+    { t: "立秋", a: "宋 · 刘翰", l: ["乳鸦啼散玉屏空，一枕新凉一扇风。", "睡起秋声无觅处，满阶梧叶月明中。"], n: "一枕新凉，是秋天递来的第一张名片。" },
+    { t: "秋词", a: "唐 · 刘禹锡", l: ["自古逢秋悲寂寥，我言秋日胜春朝。", "晴空一鹤排云上，便引诗情到碧霄。"], n: "秋天未必萧瑟，也可以这样开阔。" }
+  ],
+  "处暑": [
+    { t: "长江二首·其一", a: "宋 · 苏泂", l: ["处暑无三日，新凉直万金。", "白头更世事，青草印禅心。"], n: "处暑一过，那点新凉，比什么都值钱。" },
+    { t: "咏廿四气诗·处暑七月中", a: "唐 · 元稹", l: ["向来鹰祭鸟，渐觉白藏深。", "叶下空惊吹，天高不见心。"], n: "暑气退场，天一点点高了起来。" }
+  ],
+  "白露": [
+    { t: "月夜忆舍弟", a: "唐 · 杜甫", l: ["露从今夜白，月是故乡明。", "有弟皆分散，无家问死生。"], n: "露从今夜变白，想念也从今夜变深。" },
+    { t: "蒹葭", a: "先秦 · 《诗经》", l: ["蒹葭苍苍，白露为霜。", "所谓伊人，在水一方。"], n: "白露清晨，水边那层薄薄的霜，最像旧梦。" }
+  ],
+  "秋分": [
+    { t: "咏廿四气诗·秋分八月中", a: "唐 · 元稹", l: ["琴弹南吕调，风色已高清。", "云散飘飖影，雷收振怒声。"], n: "秋分之后，风清云淡，昼夜又平了。" },
+    { t: "山居秋暝", a: "唐 · 王维", l: ["空山新雨后，天气晚来秋。", "明月松间照，清泉石上流。"], n: "雨后的傍晚，秋天安静得能听见泉水。" }
+  ],
+  "寒露": [
+    { t: "咏廿四气诗·寒露九月节", a: "唐 · 元稹", l: ["寒露惊秋晚，朝看菊渐黄。", "千家风扫叶，万里雁随阳。"], n: "菊花黄了，大雁往南去了，秋意渐深。" },
+    { t: "暮江吟", a: "唐 · 白居易", l: ["一道残阳铺水中，半江瑟瑟半江红。", "可怜九月初三夜，露似真珠月似弓。"], n: "露珠像珍珠，新月像弯弓，秋夜很好看。" }
+  ],
+  "霜降": [
+    { t: "山行", a: "唐 · 杜牧", l: ["远上寒山石径斜，白云生处有人家。", "停车坐爱枫林晚，霜叶红于二月花。"], n: "霜降之后，枫叶比春花还要红。" },
+    { t: "赠刘景文", a: "宋 · 苏轼", l: ["荷尽已无擎雨盖，菊残犹有傲霜枝。", "一年好景君须记，最是橙黄橘绿时。"], n: "橙黄橘绿，是深秋最暖的一笔。" }
+  ],
+  "立冬": [
+    { t: "立冬", a: "唐 · 李白", l: ["冻笔新诗懒写，寒炉美酒时温。", "醉看墨花月白，恍疑雪满前村。"], n: "笔冻住了没关系，炉火还温着酒。" },
+    { t: "问刘十九", a: "唐 · 白居易", l: ["绿蚁新醅酒，红泥小火炉。", "晚来天欲雪，能饮一杯无。"], n: "天要下雪了，要不要一起喝一杯？" }
+  ],
+  "小雪": [
+    { t: "小雪", a: "唐 · 戴叔伦", l: ["花雪随风不厌看，更多还肯失林峦。", "愁人正在书窗下，一片飞来一片寒。"], n: "雪落得轻轻的，窗下的人也静了下来。" },
+    { t: "咏廿四气诗·小雪十月中", a: "唐 · 元稹", l: ["莫怪虹无影，如今小雪时。", "阴阳依上下，寒暑喜分离。"], n: "小雪未必真的下雪，只是天真正冷了。" }
+  ],
+  "大雪": [
+    { t: "江雪", a: "唐 · 柳宗元", l: ["千山鸟飞绝，万径人踪灭。", "孤舟蓑笠翁，独钓寒江雪。"], n: "大雪封山，天地间只剩一片安静的白。" },
+    { t: "逢雪宿芙蓉山主人", a: "唐 · 刘长卿", l: ["日暮苍山远，天寒白屋贫。", "柴门闻犬吠，风雪夜归人。"], n: "风雪夜里，总有一盏灯在等归人。" }
+  ],
+  "冬至": [
+    { t: "冬至", a: "唐 · 杜甫", l: ["天时人事日相催，冬至阳生春又来。", "刺绣五纹添弱线，吹葭六琯动浮灰。"], n: "冬至是最长的一夜，也是阳气重新开始的一天。" },
+    { t: "邯郸冬至夜思家", a: "唐 · 白居易", l: ["邯郸驿里逢冬至，抱膝灯前影伴身。", "想得家中夜深坐，还应说着远行人。"], n: "冬至夜长，远方的人也被轻轻惦记着。" }
+  ]
+};
+
+const POEM_FESTIVALS = {
+  "元旦": [{ t: "元日", a: "宋 · 王安石", l: ["爆竹声中一岁除，春风送暖入屠苏。", "千门万户曈曈日，总把新桃换旧符。"], n: "新的一年，从第一缕暖光开始。" }],
+  "情人节": [{ t: "越人歌", a: "先秦 · 《楚辞》", l: ["山有木兮木有枝，心悦君兮君不知。", "今夕何夕兮，搴舟中流。"], n: "喜欢这件事，古今都一样笨拙又认真。" }],
+  "妇女节": [{ t: "诗经·卫风·硕人", a: "先秦 · 《诗经》", l: ["手如柔荑，肤如凝脂。", "巧笑倩兮，美目盼兮。"], n: "今天，把赞美大大方方地送给她。" }],
+  "植树节": [{ t: "咏柳", a: "唐 · 贺知章", l: ["碧玉妆成一树高，万条垂下绿丝绦。", "不知细叶谁裁出，二月春风似剪刀。"], n: "种下一棵树，就是种下一个会变长的春天。" }],
+  "劳动节": [{ t: "四时田园杂兴·其三十一", a: "宋 · 范成大", l: ["昼出耘田夜绩麻，村庄儿女各当家。", "童孙未解供耕织，也傍桑阴学种瓜。"], n: "认真生活的人，手里总有做不完的温柔。" }],
+  "青年节": [{ t: "行路难·其一", a: "唐 · 李白", l: ["长风破浪会有时，直挂云帆济沧海。", "停杯投箸不能食，拔剑四顾心茫然。"], n: "年轻时允许迷茫，也总相信还有长风。" }],
+  "儿童节": [{ t: "宿新市徐公店", a: "宋 · 杨万里", l: ["篱落疏疏一径深，树头新绿未成阴。", "儿童急走追黄蝶，飞入菜花无处寻。"], n: "愿你心里那个追蝴蝶的小孩，永远在。" }],
+  "教师节": [{ t: "无题·相见时难别亦难", a: "唐 · 李商隐", l: ["春蚕到死丝方尽，蜡炬成灰泪始干。", "晓镜但愁云鬓改，夜吟应觉月光寒。"], n: "有些光，是别人替我们点了一整程。" }],
+  "国庆节": [{ t: "观沧海", a: "汉 · 曹操", l: ["日月之行，若出其中；", "星汉灿烂，若出其里。"], n: "山河辽阔，愿日子也一天比一天开阔。" }],
+  "平安夜": [{ t: "问刘十九", a: "唐 · 白居易", l: ["绿蚁新醅酒，红泥小火炉。", "晚来天欲雪，能饮一杯无。"], n: "平安夜不一定要热闹，有炉火和惦记就够了。" }],
+  "圣诞节": [{ t: "早梅", a: "唐 · 张谓", l: ["一树寒梅白玉条，迥临村路傍溪桥。", "不知近水花先发，疑是经冬雪未销。"], n: "冬夜里也有提前开放的花，像一份小小的惊喜。" }],
+  "春节": [
+    { t: "元日", a: "宋 · 王安石", l: ["爆竹声中一岁除，春风送暖入屠苏。", "千门万户曈曈日，总把新桃换旧符。"], n: "爆竹响过，旧岁翻篇，愿你新年顺遂。" },
+    { t: "除夜作", a: "唐 · 高适", l: ["旅馆寒灯独不眠，客心何事转凄然。", "故乡今夜思千里，霜鬓明朝又一年。"], n: "团圆之外，也别忘了给远方的人问一声好。" }
+  ],
+  "元宵": [
+    { t: "青玉案·元夕", a: "宋 · 辛弃疾", l: ["众里寻他千百度，蓦然回首，", "那人却在，灯火阑珊处。"], n: "满城灯火里，最动人的总是那个回眸。" },
+    { t: "生查子·元夕", a: "宋 · 欧阳修", l: ["月上柳梢头，人约黄昏后。", "今年元夜时，月与灯依旧。"], n: "月色与花灯都刚好，适合约见想见的人。" }
+  ],
+  "龙抬头": [{ t: "二月二日", a: "唐 · 白居易", l: ["二月二日新雨晴，草芽菜甲一时生。", "轻衫细马春年少，十字津头一字行。"], n: "春雨一晴，草芽齐刷刷地冒了出来。" }],
+  "端午": [
+    { t: "浣溪沙·端午", a: "宋 · 苏轼", l: ["轻汗微微透碧纨，明朝端午浴芳兰。", "流香涨腻满晴川。"], n: "艾草与粽香，是夏日里最熟悉的一缕清气。" },
+    { t: "端午", a: "唐 · 文秀", l: ["节分端午自谁言，万古传闻为屈原。", "堪笑楚江空渺渺，不能洗得直臣冤。"], n: "记得粽香，也记得那份不肯随波逐流的认真。" }
+  ],
+  "七夕": [
+    { t: "鹊桥仙·纤云弄巧", a: "宋 · 秦观", l: ["两情若是久长时，又岂在朝朝暮暮。", "金风玉露一相逢，便胜却人间无数。"], n: "有些惦记，隔着距离也依旧温热。" },
+    { t: "迢迢牵牛星", a: "汉 · 《古诗十九首》", l: ["盈盈一水间，脉脉不得语。", "纤纤擢素手，札札弄机杼。"], n: "不必说太多，隔着银河也能望见彼此。" }
+  ],
+  "中秋": [
+    { t: "水调歌头·明月几时有", a: "宋 · 苏轼", l: ["但愿人长久，千里共婵娟。", "人有悲欢离合，月有阴晴圆缺。"], n: "今夜月色共享，隔着多远都算团圆。" },
+    { t: "望月怀远", a: "唐 · 张九龄", l: ["海上生明月，天涯共此时。", "情人怨遥夜，竟夕起相思。"], n: "月亮升起来的时候，天涯两端是同一片光。" }
+  ],
+  "重阳": [
+    { t: "九月九日忆山东兄弟", a: "唐 · 王维", l: ["独在异乡为异客，每逢佳节倍思亲。", "遥知兄弟登高处，遍插茱萸少一人。"], n: "重阳登高，也把惦记一并带上了山。" },
+    { t: "过故人庄", a: "唐 · 孟浩然", l: ["待到重阳日，还来就菊花。", "开轩面场圃，把酒话桑麻。"], n: "约好了，菊花开时再见。" }
+  ],
+  "腊八": [{ t: "梅花", a: "宋 · 王安石", l: ["墙角数枝梅，凌寒独自开。", "遥知不是雪，为有暗香来。"], n: "腊八粥冒着热气，墙角的梅也悄悄开了。" }],
+  "小年": [{ t: "祭灶词", a: "宋 · 苏轼", l: ["古传腊月二十四，灶君朝天欲言事。", "云车风马小留连，家有杯盘丰典祀。"], n: "小年一到，年味就慢慢升起来了。" }],
+  "除夕": [
+    { t: "除夜作", a: "唐 · 高适", l: ["故乡今夜思千里，霜鬓明朝又一年。", "旅馆寒灯独不眠，客心何事转凄然。"], n: "旧年在此收尾，明天又是新的一页。" },
+    { t: "守岁", a: "宋 · 苏轼", l: ["儿童强不睡，相守夜欢哗。", "坐久灯烬落，起看北斗斜。"], n: "灯火将尽，我们守着这一年最后的夜晚。" }
+  ]
+};
+
+const POEM_SEASONS = {
+  spring: [
+    { t: "春晓", a: "唐 · 孟浩然", l: ["春眠不觉晓，处处闻啼鸟。", "夜来风雨声，花落知多少。"], n: "春天总是醒得比人早。" },
+    { t: "绝句", a: "唐 · 杜甫", l: ["迟日江山丽，春风花草香。", "泥融飞燕子，沙暖睡鸳鸯。"], n: "日头慢，风也软，连燕子都舍不得赶路。" },
+    { t: "惠崇春江晚景", a: "宋 · 苏轼", l: ["竹外桃花三两枝，春江水暖鸭先知。", "蒌蒿满地芦芽短，正是河豚欲上时。"], n: "水暖不暖，鸭子最先知道。" },
+    { t: "钱塘湖春行", a: "唐 · 白居易", l: ["几处早莺争暖树，谁家新燕啄春泥。", "乱花渐欲迷人眼，浅草才能没马蹄。"], n: "早春的好，全在这些「刚刚开始」里。" },
+    { t: "游园不值", a: "宋 · 叶绍翁", l: ["春色满园关不住，一枝红杏出墙来。", "应怜屐齿印苍苔，小扣柴扉久不开。"], n: "关不住的，从来不止是春色。" },
+    { t: "江南春", a: "唐 · 杜牧", l: ["千里莺啼绿映红，水村山郭酒旗风。", "南朝四百八十寺，多少楼台烟雨中。"], n: "春天铺开时，连烟雨都是好看的。" },
+    { t: "春日", a: "宋 · 朱熹", l: ["等闲识得东风面，万紫千红总是春。", "胜日寻芳泗水滨，无边光景一时新。"], n: "随便一阵风，都带着新意。" },
+    { t: "春江花月夜", a: "唐 · 张若虚", l: ["春江潮水连海平，海上明月共潮生。", "江畔何人初见月，江月何年初照人？"], n: "江月年年相似，而今天的我们又是新的。" },
+    { t: "相思", a: "唐 · 王维", l: ["红豆生南国，春来发几枝。", "愿君多采撷，此物最相思。"], n: "春天发了新枝，也发了新的想念。" },
+    { t: "鸟鸣涧", a: "唐 · 王维", l: ["人闲桂花落，夜静春山空。", "月出惊山鸟，时鸣春涧中。"], n: "安静到能听见花落，是春天给的礼物。" }
+  ],
+  summer: [
+    { t: "晓出净慈寺送林子方", a: "宋 · 杨万里", l: ["接天莲叶无穷碧，映日荷花别样红。", "毕竟西湖六月中，风光不与四时同。"], n: "盛夏的热烈，全在这一片碧绿里。" },
+    { t: "小池", a: "宋 · 杨万里", l: ["小荷才露尖尖角，早有蜻蜓立上头。", "泉眼无声惜细流，树阴照水爱晴柔。"], n: "夏天也有很小、很轻的一面。" },
+    { t: "西江月·夜行黄沙道中", a: "宋 · 辛弃疾", l: ["稻花香里说丰年，听取蛙声一片。", "七八个星天外，两三点雨山前。"], n: "晚风里全是稻香，连蛙声都显得热闹。" },
+    { t: "饮湖上初晴后雨", a: "宋 · 苏轼", l: ["水光潋滟晴方好，山色空蒙雨亦奇。", "欲把西湖比西子，淡妆浓抹总相宜。"], n: "晴天雨天各有各的好，今天也是。" },
+    { t: "夏日南亭怀辛大", a: "唐 · 孟浩然", l: ["荷风送香气，竹露滴清响。", "欲取鸣琴弹，恨无知音赏。"], n: "荷风与竹露，是夏天写给安静人的信。" },
+    { t: "约客", a: "宋 · 赵师秀", l: ["黄梅时节家家雨，青草池塘处处蛙。", "有约不来过夜半，闲敲棋子落灯花。"], n: "等一个人时，雨声和蛙声都变得很近。" },
+    { t: "纳凉", a: "宋 · 秦观", l: ["月明船笛参差起，风定池莲自在香。", "携扙来追柳外凉，画桥南畔倚胡床。"], n: "风停下来的时候，莲香自己就漫过来了。" },
+    { t: "竹里馆", a: "唐 · 王维", l: ["独坐幽篁里，弹琴复长啸。", "深林人不知，明月来相照。"], n: "不必热闹，有月亮作伴就很好。" },
+    { t: "观刈麦", a: "唐 · 白居易", l: ["夜来南风起，小麦覆陇黄。", "妇姑荷箪食，童稚携壶浆。"], n: "南风一吹，田野便换上了金黄。" },
+    { t: "夏日山中", a: "唐 · 李白", l: ["懒摇白羽扇，裸袒青林中。", "脱巾挂石壁，露顶洒松风。"], n: "夏天最痛快的事，是让松风径直吹过来。" }
+  ],
+  autumn: [
+    { t: "山行", a: "唐 · 杜牧", l: ["停车坐爱枫林晚，霜叶红于二月花。", "远上寒山石径斜，白云生处有人家。"], n: "秋天红得比春天还认真。" },
+    { t: "秋词", a: "唐 · 刘禹锡", l: ["自古逢秋悲寂寥，我言秋日胜春朝。", "晴空一鹤排云上，便引诗情到碧霄。"], n: "一只白鹤，就能把整片天空抬高。" },
+    { t: "山居秋暝", a: "唐 · 王维", l: ["空山新雨后，天气晚来秋。", "明月松间照，清泉石上流。"], n: "雨后的傍晚，秋天安静得能听见泉水。" },
+    { t: "枫桥夜泊", a: "唐 · 张继", l: ["月落乌啼霜满天，江枫渔火对愁眠。", "姑苏城外寒山寺，夜半钟声到客船。"], n: "夜半的钟声，把秋意送得很远。" },
+    { t: "赠刘景文", a: "宋 · 苏轼", l: ["一年好景君须记，最是橙黄橘绿时。", "荷尽已无擎雨盖，菊残犹有傲霜枝。"], n: "橙黄橘绿，是深秋最暖的一笔。" },
+    { t: "天净沙·秋思", a: "元 · 马致远", l: ["枯藤老树昏鸦，小桥流水人家，", "古道西风瘦马。夕阳西下，断肠人在天涯。"], n: "秋日黄昏，最容易想起一个归处。" },
+    { t: "野望", a: "唐 · 王绩", l: ["树树皆秋色，山山唯落晖。", "牧人驱犊返，猎马带禽归。"], n: "每棵树都染了秋色，每座山都披着落日。" },
+    { t: "登高", a: "唐 · 杜甫", l: ["无边落木萧萧下，不尽长江滚滚来。", "万里悲秋常作客，百年多病独登台。"], n: "落叶与长江，把秋天写得又远又阔。" },
+    { t: "暮江吟", a: "唐 · 白居易", l: ["一道残阳铺水中，半江瑟瑟半江红。", "可怜九月初三夜，露似真珠月似弓。"], n: "半江是绿，半江是红，像谁不小心打翻了颜色。" },
+    { t: "子夜吴歌·秋歌", a: "唐 · 李白", l: ["长安一片月，万户捣衣声。", "秋风吹不尽，总是玉关情。"], n: "秋风里，总有些话是替远方的人说的。" }
+  ],
+  winter: [
+    { t: "江雪", a: "唐 · 柳宗元", l: ["千山鸟飞绝，万径人踪灭。", "孤舟蓑笠翁，独钓寒江雪。"], n: "大雪封山，天地间只剩一片安静的白。" },
+    { t: "问刘十九", a: "唐 · 白居易", l: ["绿蚁新醅酒，红泥小火炉。", "晚来天欲雪，能饮一杯无。"], n: "天要下雪了，要不要一起喝一杯？" },
+    { t: "梅花", a: "宋 · 王安石", l: ["墙角数枝梅，凌寒独自开。", "遥知不是雪，为有暗香来。"], n: "最冷的时候，也有一枝花悄悄替你开着。" },
+    { t: "白雪歌送武判官归京", a: "唐 · 岑参", l: ["忽如一夜春风来，千树万树梨花开。", "北风卷地白草折，胡天八月即飞雪。"], n: "雪落满枝时，像春天提前来了一趟。" },
+    { t: "别董大", a: "唐 · 高适", l: ["千里黄云白日曛，北风吹雁雪纷纷。", "莫愁前路无知己，天下谁人不识君。"], n: "风雪再大，也别忘了前路有人认得你。" },
+    { t: "雪梅", a: "宋 · 卢梅坡", l: ["梅须逊雪三分白，雪却输梅一段香。", "梅雪争春未肯降，骚人搁笔费评章。"], n: "梅与雪各有所长，你也一样。" },
+    { t: "北风行", a: "唐 · 李白", l: ["燕山雪花大如席，片片吹落轩辕台。", "烛龙栖寒门，光曜犹旦开。"], n: "雪大得像席子，是冬天最豪放的一笔。" },
+    { t: "早梅", a: "唐 · 张谓", l: ["一树寒梅白玉条，迥临村路傍溪桥。", "不知近水花先发，疑是经冬雪未销。"], n: "以为是没化的雪，其实是提前开的梅。" },
+    { t: "卜算子·咏梅", a: "宋 · 陆游", l: ["零落成泥碾作尘，只有香如故。", "驿外断桥边，寂寞开无主。"], n: "有些东西不会消散，只是换了个方式留着。" },
+    { t: "逢雪宿芙蓉山主人", a: "唐 · 刘长卿", l: ["柴门闻犬吠，风雪夜归人。", "日暮苍山远，天寒白屋贫。"], n: "风雪夜里，总有一盏灯在等归人。" }
+  ]
+};
+
+// 1900-2100 农历数据（用于精确匹配春节、元宵、端午、七夕、中秋、重阳、腊八、除夕等）
+const POEM_LUNAR_INFO = [
+  0x04bd8,0x04ae0,0x0a570,0x054d5,0x0d260,0x0d950,0x16554,0x056a0,0x09ad0,0x055d2,
+  0x04ae0,0x0a5b6,0x0a4d0,0x0d250,0x1d255,0x0b540,0x0d6a0,0x0ada2,0x095b0,0x14977,
+  0x04970,0x0a4b0,0x0b4b5,0x06a50,0x06d40,0x1ab54,0x02b60,0x09570,0x052f2,0x04970,
+  0x06566,0x0d4a0,0x0ea50,0x06e95,0x05ad0,0x02b60,0x186e3,0x092e0,0x1c8d7,0x0c950,
+  0x0d4a0,0x1d8a6,0x0b550,0x056a0,0x1a5b4,0x025d0,0x092d0,0x0d2b2,0x0a950,0x0b557,
+  0x06ca0,0x0b550,0x15355,0x04da0,0x0a5b0,0x14573,0x052b0,0x0a9a8,0x0e950,0x06aa0,
+  0x0aea6,0x0ab50,0x04b60,0x0aae4,0x0a570,0x05260,0x0f263,0x0d950,0x05b57,0x056a0,
+  0x096d0,0x04dd5,0x04ad0,0x0a4d0,0x0d4d4,0x0d250,0x0d558,0x0b540,0x0b6a0,0x195a6,
+  0x095b0,0x049b0,0x0a974,0x0a4b0,0x0b27a,0x06a50,0x06d40,0x0af46,0x0ab60,0x09570,
+  0x04af5,0x04970,0x064b0,0x074a3,0x0ea50,0x06b58,0x055c0,0x0ab60,0x096d5,0x092e0,
+  0x0c960,0x0d954,0x0d4a0,0x0da50,0x07552,0x056a0,0x0abb7,0x025d0,0x092d0,0x0cab5,
+  0x0a950,0x0b4a0,0x0baa4,0x0ad50,0x055d9,0x04ba0,0x0a5b0,0x15176,0x052b0,0x0a930,
+  0x07954,0x06aa0,0x0ad50,0x05b52,0x04b60,0x0a6e6,0x0a4e0,0x0d260,0x0ea65,0x0d530,
+  0x05aa0,0x076a3,0x096d0,0x04afb,0x04ad0,0x0a4d0,0x1d0b6,0x0d250,0x0d520,0x0dd45,
+  0x0b5a0,0x056d0,0x055b2,0x049b0,0x0a577,0x0a4b0,0x0aa50,0x1b255,0x06d20,0x0ada0,
+  0x14b63,0x09370,0x049f8,0x04970,0x064b0,0x168a6,0x0ea50,0x06b20,0x1a6c4,0x0aae0,
+  0x0a2e0,0x0d2e3,0x0c960,0x0d557,0x0d4a0,0x0da50,0x05d55,0x056a0,0x0a6d0,0x055d4,
+  0x052d0,0x0a9b8,0x0a950,0x0b4a0,0x0b6a6,0x0ad50,0x055a0,0x0aba4,0x0a5b0,0x052b0,
+  0x0b273,0x06930,0x07337,0x06aa0,0x0ad50,0x14b55,0x04b60,0x0a570,0x054e4,0x0d160,
+  0x0e968,0x0d520,0x0daa0,0x16aa6,0x056d0,0x04ae0,0x0a9d4,0x0a2d0,0x0d150,0x0f252,
+  0x0d520
+];
+const POEM_TERM_NAMES = ["小寒","大寒","立春","雨水","惊蛰","春分","清明","谷雨","立夏","小满","芒种","夏至","小暑","大暑","立秋","处暑","白露","秋分","寒露","霜降","立冬","小雪","大雪","冬至"];
+const POEM_TERM_MINS = [0,21208,42467,63836,85337,107014,128867,150921,173149,195551,218072,240693,263343,285989,308563,331033,353350,375494,397447,419210,440795,462224,483532,504758];
+const POEM_SOLAR_FESTIVALS = {
+  "01-01": "元旦", "02-14": "情人节", "03-08": "妇女节", "03-12": "植树节",
+  "05-01": "劳动节", "05-04": "青年节", "06-01": "儿童节", "09-10": "教师节",
+  "10-01": "国庆节", "12-24": "平安夜", "12-25": "圣诞节"
+};
+const POEM_LUNAR_FESTIVALS = {
+  "1-1": "春节", "1-15": "元宵", "2-2": "龙抬头", "5-5": "端午",
+  "7-7": "七夕", "8-15": "中秋", "9-9": "重阳", "12-8": "腊八", "12-23": "小年", "12-24": "小年"
+};
+
+function poemLunarYearDays(y) {
+  let sum = 348;
+  for (let i = 0x8000; i > 0x8; i >>= 1) sum += (POEM_LUNAR_INFO[y - 1900] & i) ? 1 : 0;
+  const leap = POEM_LUNAR_INFO[y - 1900] & 0xf;
+  return sum + (leap ? ((POEM_LUNAR_INFO[y - 1900] & 0x10000) ? 30 : 29) : 0);
+}
+
+function poemSolarToLunar(date) {
+  const info = POEM_LUNAR_INFO;
+  let offset = Math.floor((Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) - Date.UTC(1900, 0, 31)) / 86400000);
+  if (offset < 0 || offset > 73050) return null;
+  let i, temp = 0;
+  for (i = 1900; i < 2101 && offset > 0; i++) { temp = poemLunarYearDays(i); offset -= temp; }
+  if (offset < 0) { offset += temp; i--; }
+  const year = i;
+  const leap = info[i - 1900] & 0xf;
+  let isLeap = false;
+  for (i = 1; i < 13 && offset > 0; i++) {
+    if (leap > 0 && i === leap + 1 && !isLeap) { --i; isLeap = true; temp = leap ? ((info[year - 1900] & 0x10000) ? 30 : 29) : 0; }
+    else temp = (info[year - 1900] & (0x10000 >> i)) ? 30 : 29;
+    if (isLeap && i === leap + 1) isLeap = false;
+    offset -= temp;
+  }
+  if (offset === 0 && leap > 0 && i === leap + 1) {
+    if (isLeap) isLeap = false; else { isLeap = true; --i; }
+  }
+  if (offset < 0) { offset += temp; --i; }
+  return { year, month: i, day: offset + 1, isLeap };
+}
+
+function poemSolarTerm(date) {
+  const y = date.getFullYear();
+  for (let n = 0; n < 24; n++) {
+    const t = new Date(31556925974.7 * (y - 1900) + POEM_TERM_MINS[n] * 60000 + Date.UTC(1900, 0, 6, 2, 5));
+    if (t.getUTCFullYear() === y && t.getUTCMonth() === date.getMonth() && t.getUTCDate() === date.getDate()) {
+      return POEM_TERM_NAMES[n];
+    }
+  }
+  return "";
+}
+
+// 按当天日期决定诗：节日 > 节气 > 季节；两人同一天读到同一首
+function getDayPoem(date = new Date()) {
+  const y = date.getFullYear(), m = date.getMonth() + 1, d = date.getDate();
+  const md = String(m).padStart(2, "0") + "-" + String(d).padStart(2, "0");
+  const lunar = poemSolarToLunar(date);
+  const lunarNext = poemSolarToLunar(new Date(y, m - 1, d + 1));
+  const lunarKey = lunar ? `${lunar.month}-${lunar.day}` : "";
+  const term = poemSolarTerm(date);
+  const week = ["日", "一", "二", "三", "四", "五", "六"][date.getDay()];
+  const dateLabel = `${y} 年 ${m} 月 ${d} 日 · 星期${week}`;
+  const lunarLabel = lunar ? `农历 ${lunar.year} 年 ${lunar.isLeap ? "闰" : ""}${lunar.month} 月 ${lunar.day} 日` : "";
+
+  let tag = "", tagType = "", pool = [];
+  const solarFest = POEM_SOLAR_FESTIVALS[md];
+  const lunarFest = !lunar?.isLeap && POEM_LUNAR_FESTIVALS[lunarKey];
+  const isNewYearEve = lunar && lunarNext && lunarNext.month === 1 && lunarNext.day === 1;
+
+  if (solarFest && POEM_FESTIVALS[solarFest]) {
+    tag = solarFest; tagType = "节日"; pool = POEM_FESTIVALS[solarFest];
+  } else if (lunarFest && POEM_FESTIVALS[lunarFest]) {
+    tag = lunarFest; tagType = "农历节日"; pool = POEM_FESTIVALS[lunarFest];
+  } else if (isNewYearEve) {
+    tag = "除夕"; tagType = "农历节日"; pool = POEM_FESTIVALS["除夕"];
+  } else if (term && POEM_TERMS[term]) {
+    tag = term; tagType = "节气"; pool = POEM_TERMS[term];
+  } else {
+    const season = m >= 2 && m <= 4 ? "spring" : m >= 5 && m <= 7 ? "summer" : m >= 8 && m <= 10 ? "autumn" : "winter";
+    const seasonNames = { spring: "春日", summer: "夏日", autumn: "秋日", winter: "冬日" };
+    tag = seasonNames[season] + " · 日常"; tagType = "应景";
+    pool = POEM_SEASONS[season];
+  }
+
+  const idx = fortuneSeed("poem|" + md + "|" + y + "|" + tag) % pool.length;
+  return { poem: pool[idx], tag, tagType, dateLabel, lunarLabel, pool, seasonPool: POEM_SEASONS[m >= 2 && m <= 4 ? "spring" : m >= 5 && m <= 7 ? "summer" : m >= 8 && m <= 10 ? "autumn" : "winter"] };
+}
+
+function refreshPoemDot() {
+  const dot = document.getElementById("poem-dot");
+  if (!dot) return;
+  const seen = localStorage.getItem("poem-seen-" + (currentUserId || "guest"));
+  dot.style.display = seen === fortuneDateKey() ? "none" : "inline-block";
+}
+
+// 「再读一首」：先轮换当日主题备选，再尝试联网今日诗词，最后回退同季诗库
+let poemExtraPool = [];
+let poemExtraIndex = 0;
+async function drawAnotherPoem(day, current) {
+  const samePool = day.pool.filter(p => p.t !== current.t);
+  if (samePool.length) {
+    const p = samePool[poemExtraIndex % samePool.length];
+    poemExtraIndex++;
+    return p;
+  }
+  try {
+    let token = localStorage.getItem("jinrishici-token");
+    if (!token) {
+      const t = await fortuneFetch("https://v2.jinrishici.com/token", 4000);
+      token = t?.data;
+      if (token) localStorage.setItem("jinrishici-token", token);
+    }
+    if (token) {
+      const res = await fortuneFetch("https://v2.jinrishici.com/one.json", 4500, { "X-User-Token": token });
+      const data = res?.data;
+      const content = data?.origin?.content || (data?.content ? [data.content] : []);
+      if (content.length && data?.origin?.title) {
+        return {
+          t: data.origin.title,
+          a: [data.origin.dynasty, data.origin.author].filter(Boolean).join(" · "),
+          l: content.slice(0, 4),
+          n: "今日诗词 · 联网偶然翻到的一句"
+        };
+      }
+    }
+  } catch (_) {}
+  if (!poemExtraPool.length) poemExtraPool = day.seasonPool.filter(p => p.t !== current.t);
+  return poemExtraPool[Math.floor(Math.random() * poemExtraPool.length)] || current;
+}
+
+function showPoemDialog() {
+  if (document.querySelector(".poem-overlay")) return;
+  const day = getDayPoem();
+  const p = day.poem;
+
+  const overlay = document.createElement("div");
+  overlay.className = "profile-overlay poem-overlay";
+  const box = document.createElement("div");
+  box.className = "profile-box poem-box";
+  box.innerHTML = `
+    <button type="button" class="profile-close poem-close" aria-label="关闭">×</button>
+    <div class="poem-head">
+      <span class="poem-tag" id="poem-tag"></span>
+      <span class="poem-date" id="poem-date"></span>
+      <span class="poem-lunar" id="poem-lunar"></span>
+    </div>
+    <div class="poem-body">
+      <h3 class="poem-title" id="poem-title"></h3>
+      <p class="poem-author" id="poem-author"></p>
+      <div class="poem-lines" id="poem-lines"></div>
+      <p class="poem-note" id="poem-note"></p>
+    </div>
+    <div class="fortune-foot">
+      <button type="button" class="fortune-redraw" id="poem-redraw">再读一首</button>
+      <span>明天再读一首</span>
+    </div>
+  `;
+  box.querySelector(".poem-close").addEventListener("click", () => overlay.remove());
+  overlay.addEventListener("click", (e) => { if (e.target === overlay) overlay.remove(); });
+
+  const renderPoem = (poem, tagText) => {
+    box.querySelector("#poem-tag").textContent = tagText;
+    box.querySelector("#poem-title").textContent = poem.t;
+    box.querySelector("#poem-author").textContent = poem.a;
+    const lines = box.querySelector("#poem-lines");
+    lines.textContent = "";
+    (poem.l || []).forEach(line => {
+      const el = document.createElement("p");
+      el.className = "poem-line";
+      el.textContent = line;
+      lines.appendChild(el);
+    });
+    box.querySelector("#poem-note").textContent = poem.n || "";
+  };
+  box.querySelector("#poem-date").textContent = day.dateLabel;
+  box.querySelector("#poem-lunar").textContent = day.lunarLabel + (day.tagType === "节气" ? " · 今日" + day.tag : "");
+  renderPoem(p, day.tagType === "应景" ? day.tag : `${day.tag} · ${day.tagType}`);
+
+  let shown = p;
+  box.querySelector("#poem-redraw").addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    btn.textContent = "翻页中…";
+    shown = await drawAnotherPoem(day, shown);
+    renderPoem(shown, shown.n?.startsWith("今日诗词") ? "今日诗词 · 联网" : `${day.tag} · ${day.tagType}`);
+    btn.disabled = false;
+    btn.textContent = "再读一首";
+  });
+
+  overlay.appendChild(box);
+  document.body.appendChild(overlay);
+  localStorage.setItem("poem-seen-" + (currentUserId || "guest"), fortuneDateKey());
+  refreshPoemDot();
 }
 
 // 显示重置密码界面：隐藏登录/注册相关元素，只留新密码输入
