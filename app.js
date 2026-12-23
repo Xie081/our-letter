@@ -3950,6 +3950,8 @@ async function showNotesDialog() {
     overlay.remove();
   };
   const onKey = (e) => {
+    if (state.view === "book" && e.key === "ArrowRight") { turnBookPage(state.bookPage + 1, "next"); return; }
+    if (state.view === "book" && e.key === "ArrowLeft") { turnBookPage(state.bookPage - 1, "prev"); return; }
     if (e.key !== "Escape") return;
     if (state.view !== "home") { state.view = "home"; render(); }
     else close();
@@ -4290,6 +4292,68 @@ async function showNotesDialog() {
     });
   }
 
+  let bookAnimating = false;
+  let bookCtx = null;
+
+  function bookPageHtml(idx) {
+    const c = bookCtx;
+    if (idx === 0) {
+      return `<div class="notes-book-page notes-book-cover-page">
+        <div class="notes-book-cover" style="background:${state.bookColor}">
+          <div class="notes-book-cover-top"><span>MY LITTLE BOOK</span><span>${c.month}</span></div>
+          <div class="notes-book-cover-mid">
+            <span class="notes-book-cover-icon">${c.full ? "✨" : "🌱"}</span>
+            <h4>${Number(c.by)} 年 ${Number(c.bm)} 月</h4>
+            <p>我的随手记本子</p>
+          </div>
+          <div class="notes-book-cover-foot">
+            <span>收了 ${c.total} 张卡片${c.full ? " · 已装订成册" : ` · 再写 ${NOTE_BOOK_FULL - c.total} 张就成册`}</span>
+          </div>
+        </div>
+      </div>`;
+    }
+    const r = c.monthRows[idx - 1];
+    return `<div class="notes-book-page notes-book-inner-page">
+      <div class="notes-book-ruled">
+        <div class="notes-book-page-head">
+          <span>${Number(c.by)} 年 ${Number(c.bm)} 月 · 我的随手记</span>
+          <span>${idx} / ${c.total}</span>
+        </div>
+        ${cardHtml(r, { large: true })}
+        <div class="notes-book-page-foot">${escapeHtml(notePrettyDate(noteDateOf(r)))}</div>
+      </div>
+    </div>`;
+  }
+
+  function turnBookPage(next, dir) {
+    if (bookAnimating || !bookCtx) return;
+    if (next < 0 || next > bookCtx.total) return;
+    if (next === state.bookPage) return;
+    const stage = view.querySelector("#notes-book-stage");
+    if (!stage) return;
+    bookAnimating = true;
+    const fromPage = state.bookPage;
+    const h = stage.offsetHeight || 430;
+    stage.style.height = h + "px";
+    stage.classList.add("is-turning");
+    stage.innerHTML = `
+      <div class="notes-book-under">${bookPageHtml(dir === "next" ? next : fromPage)}</div>
+      <div class="notes-book-turn ${dir === "next" ? "to-left" : "from-left"}">
+        <div class="notes-book-face">${bookPageHtml(dir === "next" ? fromPage : next)}</div>
+        <div class="notes-book-backside"></div>
+      </div>
+    `;
+    bindCardImages(stage);
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      stage.querySelector(".notes-book-turn")?.classList.add("run");
+    }));
+    setTimeout(() => {
+      state.bookPage = next;
+      bookAnimating = false;
+      if (overlay.isConnected && state.view === "book") renderBook();
+    }, 640);
+  }
+
   function renderBook() {
     const months = bookMonths();
     if (!months.length) {
@@ -4309,6 +4373,7 @@ async function showNotesDialog() {
     const full = monthRows.length >= NOTE_BOOK_FULL;
     const page = state.bookPage;
     const total = monthRows.length;
+    bookCtx = { month: state.bookMonth, by, bm, full, total, monthRows };
 
     view.innerHTML = `
       <div class="notes-subhead">
@@ -4318,18 +4383,15 @@ async function showNotesDialog() {
       <div class="notes-book-months">
         ${months.map(m => `<button type="button" class="notes-box-chip ${m === state.bookMonth ? "active" : ""}" data-month="${m}">${Number(m.split("-")[0])} 年 ${Number(m.split("-")[1])} 月</button>`).join("")}
       </div>
+      <div class="notes-book" style="--book-cover:${state.bookColor}">
+        <div class="notes-book-spine"><span>MY LITTLE BOOK</span></div>
+        <div class="notes-book-rings"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+        <div class="notes-book-stage" id="notes-book-stage">${bookPageHtml(page)}</div>
+        <div class="notes-book-gutter"></div>
+        <button type="button" class="notes-book-tap notes-book-tap-prev" id="notes-book-tap-prev" aria-label="上一页" ${page <= 0 ? "disabled" : ""}>‹</button>
+        <button type="button" class="notes-book-tap notes-book-tap-next" id="notes-book-tap-next" aria-label="下一页" ${page >= total ? "disabled" : ""}>›</button>
+      </div>
       ${page === 0 ? `
-        <div class="notes-book-cover" style="background:${state.bookColor}">
-          <div class="notes-book-cover-top"><span>MY LITTLE BOOK</span><span>${state.bookMonth}</span></div>
-          <div class="notes-book-cover-mid">
-            <span class="notes-book-cover-icon">${full ? "✨" : "🌱"}</span>
-            <h4>${Number(by)} 年 ${Number(bm)} 月</h4>
-            <p>我的随手记本子</p>
-          </div>
-          <div class="notes-book-cover-foot">
-            <span>收了 ${total} 张卡片${full ? " · 已装订成册" : ` · 再写 ${NOTE_BOOK_FULL - total} 张就成册`}</span>
-          </div>
-        </div>
         <div class="notes-book-colors">
           ${NOTE_BOOK_COLORS.map(c => `<button type="button" class="notes-color-dot ${c === state.bookColor ? "active" : ""}" style="background:${c}" data-color="${c}" aria-label="换封面颜色"></button>`).join("")}
         </div>
@@ -4338,9 +4400,8 @@ async function showNotesDialog() {
           <button type="button" class="notes-add" id="notes-book-open">翻开本子 →</button>
         </div>
       ` : `
-        <div class="notes-book-page">${cardHtml(monthRows[page - 1], { large: true })}</div>
         <div class="notes-book-nav">
-          <button type="button" class="notes-mini-btn" id="notes-book-prev" ${page <= 1 ? "disabled" : ""}>‹ 上一页</button>
+          <button type="button" class="notes-mini-btn" id="notes-book-prev" ${page <= 0 ? "disabled" : ""}>‹ 上一页</button>
           <span class="notes-book-pageno">${page} / ${total}</span>
           <button type="button" class="notes-mini-btn" id="notes-book-next" ${page >= total ? "disabled" : ""}>下一页 ›</button>
         </div>
@@ -4358,10 +4419,12 @@ async function showNotesDialog() {
     view.querySelectorAll("[data-color]").forEach(btn => {
       btn.addEventListener("click", () => { state.bookColor = btn.dataset.color; renderBook(); });
     });
-    view.querySelector("#notes-book-open")?.addEventListener("click", () => { state.bookPage = 1; renderBook(); });
-    view.querySelector("#notes-book-cover")?.addEventListener("click", () => { state.bookPage = 0; renderBook(); });
-    view.querySelector("#notes-book-prev")?.addEventListener("click", () => { state.bookPage = Math.max(1, state.bookPage - 1); renderBook(); });
-    view.querySelector("#notes-book-next")?.addEventListener("click", () => { state.bookPage = Math.min(total, state.bookPage + 1); renderBook(); });
+    view.querySelector("#notes-book-open")?.addEventListener("click", () => turnBookPage(1, "next"));
+    view.querySelector("#notes-book-cover")?.addEventListener("click", () => turnBookPage(0, "prev"));
+    view.querySelector("#notes-book-prev")?.addEventListener("click", () => turnBookPage(state.bookPage - 1, "prev"));
+    view.querySelector("#notes-book-next")?.addEventListener("click", () => turnBookPage(state.bookPage + 1, "next"));
+    view.querySelector("#notes-book-tap-prev")?.addEventListener("click", () => turnBookPage(state.bookPage - 1, "prev"));
+    view.querySelector("#notes-book-tap-next")?.addEventListener("click", () => turnBookPage(state.bookPage + 1, "next"));
     view.querySelector("#notes-book-pdf")?.addEventListener("click", async () => {
       const btn = view.querySelector("#notes-book-pdf");
       btn.disabled = true;

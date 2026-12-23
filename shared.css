@@ -2357,24 +2357,162 @@ body.has-sidebar .bottom-nav {
   font-size: 13px;
 }
 
-/* 月度本子 */
+/* 月度本子 · 笔记本与 3D 翻页 */
+.notes-book {
+  --book-cover: #e8d8c3;
+  position: relative;
+  margin: 16px auto 0;
+  max-width: 480px;
+  padding-left: 38px;
+  border-radius: 8px 14px 14px 8px;
+  background: var(--book-cover);
+  box-shadow: 0 14px 30px rgba(0,0,0,.14), inset 0 0 0 1px rgba(0,0,0,.05);
+}
+.notes-book-spine {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 26px;
+  border-radius: 8px 0 0 8px;
+  background: linear-gradient(90deg, rgba(0,0,0,.16), rgba(0,0,0,.04) 70%, rgba(255,255,255,.18));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.notes-book-spine span {
+  writing-mode: vertical-rl;
+  font-size: 8px;
+  letter-spacing: 3px;
+  color: rgba(74,63,54,.55);
+  text-transform: uppercase;
+}
+.notes-book-rings {
+  position: absolute;
+  left: 18px;
+  top: 28px;
+  bottom: 28px;
+  width: 20px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: center;
+  z-index: 6;
+  pointer-events: none;
+}
+.notes-book-rings i {
+  width: 20px;
+  height: 10px;
+  border: 3px solid #b7b0a5;
+  border-radius: 8px;
+  box-shadow: 0 1px 2px rgba(0,0,0,.25), inset 0 1px 1px rgba(255,255,255,.7);
+  background: transparent;
+}
+.notes-book-gutter {
+  position: absolute;
+  left: 38px;
+  top: 0;
+  bottom: 0;
+  width: 26px;
+  z-index: 5;
+  pointer-events: none;
+  background: linear-gradient(90deg, rgba(0,0,0,.16), rgba(0,0,0,.05) 45%, transparent);
+}
+.notes-book-stage {
+  position: relative;
+  z-index: 1;
+  perspective: 1800px;
+  min-height: 380px;
+}
+.notes-book-page { position: relative; }
+.notes-book-cover-page { padding: 14px; }
 .notes-book-cover {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  min-height: 320px;
-  margin: 14px auto 0;
-  padding: 24px;
-  border-radius: 14px;
+  min-height: 352px;
+  padding: 26px 24px 22px;
+  border-radius: 6px 10px 10px 6px;
   color: #4a3f36;
-  box-shadow: 0 8px 24px rgba(0,0,0,.1);
+  background: var(--book-cover);
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.45), inset 10px 0 22px rgba(0,0,0,.06);
 }
 .notes-book-cover-top { display: flex; justify-content: space-between; font-size: 10px; letter-spacing: 2px; opacity: .7; }
 .notes-book-cover-mid { text-align: center; }
 .notes-book-cover-icon { font-size: 38px; }
-.notes-book-cover-mid h4 { margin: 10px 0 4px; font-size: 24px; font-weight: 600; }
+.notes-book-cover-mid h4 { margin: 10px 0 4px; font-size: 24px; font-weight: 600; letter-spacing: 1px; }
 .notes-book-cover-mid p { margin: 0; font-size: 13px; opacity: .75; }
 .notes-book-cover-foot { font-size: 12px; opacity: .75; text-align: right; }
+.notes-book-inner-page { padding: 18px 20px 18px 24px; }
+.notes-book-ruled {
+  min-height: 344px;
+  padding: 16px 18px 14px;
+  border-radius: 4px 10px 10px 4px;
+  background-color: #fffdf8;
+  background-image: repeating-linear-gradient(to bottom, transparent 0, transparent 31px, rgba(150,135,115,.12) 32px);
+  box-shadow: inset 0 0 24px rgba(140,120,95,.06), 0 2px 6px rgba(0,0,0,.05);
+}
+.notes-book-page-head, .notes-book-page-foot {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  letter-spacing: .5px;
+  color: #9b8b77;
+}
+.notes-book-page-head { padding-bottom: 10px; border-bottom: 1px solid rgba(150,135,115,.18); }
+.notes-book-page-foot { margin-top: 12px; padding-top: 8px; border-top: 1px solid rgba(150,135,115,.18); justify-content: center; }
+.notes-book-inner-page .note-card { width: 100%; margin-top: 14px; box-shadow: 0 4px 14px rgba(0,0,0,.09); }
+.notes-book-tap {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 42px;
+  z-index: 7;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: rgba(74,63,54,.55);
+  font-size: 26px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity .18s ease;
+}
+.notes-book-tap:hover:not(:disabled) { opacity: 1; }
+.notes-book-tap:disabled { display: none; }
+.notes-book-tap-prev { left: 38px; border-radius: 0 40px 40px 0; }
+.notes-book-tap-next { right: 0; border-radius: 40px 0 0 40px; }
+
+/* 3D 翻页：当前页绕左侧装订线旋转，背面显示素纸 */
+.notes-book-stage.is-turning .notes-book-under,
+.notes-book-stage.is-turning .notes-book-turn { position: absolute; inset: 0; }
+.notes-book-turn {
+  transform-origin: left center;
+  transform-style: preserve-3d;
+  transition: transform .62s cubic-bezier(.45,.02,.28,1), box-shadow .62s ease;
+  will-change: transform;
+  z-index: 2;
+  box-shadow: 6px 0 18px rgba(0,0,0,.12);
+}
+.notes-book-turn.to-left { transform: rotateY(0deg); }
+.notes-book-turn.to-left.run { transform: rotateY(-172deg); box-shadow: -10px 0 26px rgba(0,0,0,.16); }
+.notes-book-turn.from-left { transform: rotateY(-172deg); }
+.notes-book-turn.from-left.run { transform: rotateY(0deg); }
+.notes-book-face, .notes-book-backside {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+.notes-book-face { position: relative; height: 100%; }
+.notes-book-backside {
+  position: absolute;
+  inset: 0;
+  transform: rotateY(180deg);
+  border-radius: 4px 10px 10px 4px;
+  background: #f9f4ea;
+  box-shadow: inset -14px 0 24px rgba(0,0,0,.05);
+}
+
 .notes-book-colors { display: flex; justify-content: center; gap: 10px; margin-top: 12px; }
 .notes-color-dot {
   width: 22px;
@@ -2389,11 +2527,16 @@ body.has-sidebar .bottom-nav {
 .notes-book-nav { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 14px; }
 .notes-book-nav-sub { margin-top: 8px; }
 .notes-book-pageno { font-size: 12px; color: var(--text-secondary); }
-.notes-book-page { display: flex; justify-content: center; margin-top: 14px; }
-.notes-book-page .note-card { width: 100%; max-width: 380px; }
 
 @media (max-width: 560px) {
   .notes-overlay { padding: 10px; }
   .notes-box { padding: 20px 14px 16px; max-height: 92vh; }
   .notes-grid { grid-template-columns: 1fr; }
+  .notes-book { padding-left: 30px; }
+  .notes-book-spine { width: 20px; }
+  .notes-book-rings { left: 14px; }
+  .notes-book-gutter { left: 30px; }
+  .notes-book-tap-prev { left: 30px; }
+  .notes-book-inner-page { padding: 14px 14px 14px 18px; }
+  .notes-book-ruled { padding: 12px 12px 10px; }
 }
