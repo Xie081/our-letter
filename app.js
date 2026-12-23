@@ -23,6 +23,11 @@ client.auth.onAuthStateChange((event) => {
   }
 });
 
+// 用户资料与用户名缓存（user_id -> username）
+let currentUserId = null;
+let currentProfile = null;
+const usernameCache = new Map();
+
 let selectedImages = [];
 let imageObjectUrls = [];
 let selectedPaper = "paper-white";
@@ -322,8 +327,13 @@ window.addEventListener("load", () => {
 async function checkAuth() {
   const { data: { user } } = await client.auth.getUser();
   if (!user) return;
+  currentUserId = user.id;
+  await loadMyProfile();
+  currentProfile = { ...(currentProfile || {}), id: user.id, email: user.email };
   applyRoom();
-  initChangeEmailEntry();
+  initProfileEntry();
+  // 首次登录还没设用户名时，引导设置一次
+  if (!isRecovering && !currentProfile?.username) showProfileDialog(true);
 }
 
 // ======================
@@ -393,16 +403,163 @@ async function switchRoom() {
   applyRoom();
 }
 
-// 登录后在右上角显示「修改绑定邮箱」入口（三个页面共用，不用改 HTML）
-function initChangeEmailEntry() {
-  if (document.getElementById("btn-change-email") || isRecovering) return;
+// 读取当前用户资料
+async function loadMyProfile() {
+  if (!currentUserId) return;
+  const { data, error } = await client.from("profiles")
+    .select("id, username, avatar_url")
+    .eq("id", currentUserId)
+    .maybeSingle();
+  if (error) console.warn("读取用户资料失败:", error);
+  currentProfile = data || { id: currentUserId, username: null };
+  if (data?.username) usernameCache.set(currentUserId, data.username);
+}
+
+// 批量加载发件人用户名，用于信件卡片/弹窗显示
+async function loadUsernames(userIds) {
+  const ids = [...new Set(userIds.filter(Boolean))].filter(id => !usernameCache.has(id));
+  if (!ids.length) return;
+  const { data, error } = await client.from("profiles").select("id, username").in("id", ids);
+  if (error) return console.warn("读取用户名失败:", error);
+  (data || []).forEach(p => usernameCache.set(p.id, p.username || ""));
+}
+
+// 登录后在右上角显示个人中心入口（三个页面共用，不用改 HTML）
+function initProfileEntry() {
+  if (document.getElementById("btn-profile") || isRecovering) return;
   const btn = document.createElement("button");
-  btn.id = "btn-change-email";
-  btn.className = "btn-link";
-  btn.textContent = "修改绑定邮箱";
-  btn.style.cssText = "position:fixed;right:16px;top:68px;z-index:100;width:auto;padding:6px 10px;border-radius:999px;background:var(--bg-surface);border:1px solid var(--border-light);text-decoration:none;";
-  btn.addEventListener("click", showChangeEmailDialog);
+  btn.id = "btn-profile";
+  btn.className = "profile-entry";
+  btn.innerHTML = '<span class="profile-entry-avatar"></span><span class="profile-entry-name"></span>';
+  btn.addEventListener("click", () => showProfileDialog());
   document.body.appendChild(btn);
+  refreshProfileEntry();
+}
+
+function refreshProfileEntry() {
+  const btn = document.getElementById("btn-profile");
+  if (!btn) return;
+  const name = currentProfile?.username || "设置用户名";
+  btn.querySelector(".profile-entry-avatar").textContent = name.slice(0, 1).toUpperCase();
+  btn.querySelector(".profile-entry-name").textContent = name;
+}
+
+function showProfileDialog(isFirstTime) {
+  if (document.querySelector(".profile-overlay")) return;
+
+  const overlay = document.createElement("div");
+  overlay.className = "profile-overlay";
+
+  const box = document.createElement("div");
+  box.className = "profile-box";
+
+  // 头部：头像 + 用户名 + 邮箱
+  const header = document.createElement("div");
+  header.className = "profile-header";
+  const avatar = document.createElement("div");
+  avatar.className = "profile-avatar";
+  const info = document.createElement("div");
+  info.className = "profile-info";
+  const nameEl = document.createElement("div");
+  nameEl.className = "profile-name";
+  const emailEl = document.createElement("div");
+  emailEl.className = "profile-email";
+  info.append(nameEl, emailEl);
+  const closeBtn = document.createElement("button");
+  closeBtn.className = "profile-close";
+  closeBtn.textContent = "×";
+  closeBtn.addEventListener("click", () => {
+    if (isFirstTime && !currentProfile?.username) return showToast("先给自己起个名字吧", "error");
+    overlay.remove();
+  });
+  header.append(avatar, info, closeBtn);
+
+  const syncHeader = async () => {
+    const { data: { user } } = await client.auth.getUser();
+    const name = currentProfile?.username;
+    avatar.textContent = (name || user?.email || "?").slice(0, 1).toUpperCase();
+    nameEl.textContent = name || "还没有用户名";
+    emailEl.textContent = user?.email || "";
+  };
+  syncHeader();
+
+  // 用户名编辑
+  const section = document.createElement("div");
+  section.className = "profile-section";
+  const label = document.createElement("label");
+  label.textContent = isFirstTime ? "欢迎！给自己起个名字吧" : "用户名（2~20 字，全局唯一）";
+  const row = document.createElement("div");
+  row.className = "profile-row";
+  const input = document.createElement("input");
+  input.type = "text";
+  input.maxLength = 20;
+  input.placeholder = "例如：小写信人";
+  input.value = currentProfile?.username || "";
+  const saveBtn = document.createElement("button");
+  saveBtn.className = "profile-save";
+  saveBtn.textContent = "保存";
+  row.append(input, saveBtn);
+  section.append(label, row);
+
+  saveBtn.addEventListener("click", async () => {
+    const name = input.value.trim();
+    if (name.length < 2 || name.length > 20) return showToast("用户名需 2~20 个字符", "error");
+    if (!/^[\w\u4e00-\u9fa5-]+$/.test(name)) return showToast("用户名只能包含中英文、数字、下划线或连字符", "error");
+    if (name === currentProfile?.username) return showToast("用户名没有变化", "error");
+
+    const { data: { user } } = await client.auth.getUser();
+    if (!user) return showToast("登录已过期，请重新登录", "error");
+
+    // 先做大小写不敏感查重，数据库还有唯一索引兜底
+    const { data: taken } = await client.from("profiles")
+      .select("id").ilike("username", name).neq("id", user.id).limit(1);
+    if (taken && taken.length) return showToast("这个用户名已被使用", "error");
+
+    saveBtn.disabled = true;
+    const { error } = await client.from("profiles")
+      .upsert({ id: user.id, username: name, updated_at: new Date().toISOString() });
+    saveBtn.disabled = false;
+    if (error) {
+      return showToast(error.code === "23505" ? "这个用户名已被使用" : "保存失败：" + error.message, "error");
+    }
+    currentProfile = { ...(currentProfile || {}), id: user.id, username: name };
+    usernameCache.set(user.id, name);
+    refreshProfileEntry();
+    syncHeader();
+    showToast("用户名已保存", "success");
+    // 刷新当前页的信件署名
+    if (getCurrentPage() === "letters") loadLetters();
+    if (getCurrentPage() === "recycle") loadRecycle();
+    if (isFirstTime) overlay.remove();
+  });
+
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") saveBtn.click(); });
+
+  // 底部操作：改邮箱 / 退出登录
+  const actions = document.createElement("div");
+  actions.className = "profile-actions";
+  const emailBtn = document.createElement("button");
+  emailBtn.className = "profile-btn-secondary";
+  emailBtn.textContent = "修改绑定邮箱";
+  emailBtn.addEventListener("click", () => {
+    overlay.remove();
+    showChangeEmailDialog();
+  });
+  const logoutBtn = document.createElement("button");
+  logoutBtn.className = "profile-btn-logout";
+  logoutBtn.textContent = "退出登录";
+  logoutBtn.addEventListener("click", async () => {
+    await client.auth.signOut();
+    location.reload();
+  });
+  actions.append(emailBtn, logoutBtn);
+
+  box.append(header, section, actions);
+  overlay.appendChild(box);
+  overlay.addEventListener("click", (e) => {
+    if (e.target === overlay && (!isFirstTime || currentProfile?.username)) overlay.remove();
+  });
+  document.body.appendChild(overlay);
 }
 
 async function showChangeEmailDialog() {
@@ -449,7 +606,7 @@ async function showChangeEmailDialog() {
 // 显示重置密码界面：隐藏登录/注册相关元素，只留新密码输入
 function showResetPasswordUI() {
   isRecovering = true;
-  document.getElementById("btn-change-email")?.remove();
+  document.getElementById("btn-profile")?.remove();
 
   const authSection = document.getElementById("auth-section");
   const roomSection = document.getElementById("room-section");
@@ -740,6 +897,7 @@ async function loadLetters() {
   const { data, count } = await query.range(start, end);
   lettersTotal = count || 0;
   allLetterData = data;
+  await loadUsernames((data || []).map(l => l.sender_id));
 
   // 如果当前页没数据了，回退到上一页
   if (data.length === 0 && lettersTotal > 0 && lettersPage > 1) {
@@ -784,7 +942,8 @@ function buildLetterCard(letter, user, mode) {
 
   const badge = document.createElement("span");
   badge.className = "letter-badge " + (isMine ? "badge-out" : "badge-in");
-  badge.textContent = isMine ? "我寄出" : "对方寄来";
+  const senderName = letter.sender_id ? usernameCache.get(letter.sender_id) : "";
+  badge.textContent = isMine ? "我寄出" : (senderName ? "来自 " + senderName : "对方寄来");
 
   const time = document.createElement("span");
   time.className = "letter-time";
@@ -944,7 +1103,10 @@ function openFullLetter(letter) {
 
   const timeEl = document.createElement("div");
   timeEl.className = "modal-time";
-  timeEl.textContent = "写于 " + formatLetterDateTime(letter);
+  const isMine = letter.sender_id ? letter.sender_id === currentUserId : letter.sender === (currentProfile?.email || "");
+  const senderName = letter.sender_id ? usernameCache.get(letter.sender_id) : "";
+  const author = isMine ? "我寄出" : (senderName ? "来自 " + senderName : "对方寄来");
+  timeEl.textContent = author + " · 写于 " + formatLetterDateTime(letter);
   footer.appendChild(timeEl);
 
   const actions = document.createElement("div");
@@ -1191,6 +1353,7 @@ async function loadRecycle() {
     .range(start, end);
 
   recycleTotal = count || 0;
+  await loadUsernames((data || []).map(l => l.sender_id));
 
   // 如果当前页没数据了，回退到上一页
   if (data.length === 0 && recycleTotal > 0 && recyclePage > 1) {

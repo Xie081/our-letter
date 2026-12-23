@@ -1,0 +1,168 @@
+# 写一封信（our-letter）
+
+一个两个人之间安静写信的私密小站：用邮箱登录，输入相同的数字暗号进入同一个聊天室，像寄信一样给对方留言。纯静态前端 + Supabase 后端，部署在 Vercel。
+
+## 功能
+
+- **账号**：邮箱 + 密码登录 / 注册（可开启邮箱确认）、忘记密码邮件重置、个人中心（头像、全局唯一用户名、修改绑定邮箱、退出登录）
+- **聊天室**：4~20 位数字暗号作为房间号，信件按房间隔离；草稿按房间分别自动保存在本机
+- **写信**：6 种信纸样式、多图上传、发送成功动画
+- **信箱**：「我发出的 / 我收到的」筛选、每页 5 条分页、信件弹窗、存长图 PNG / 存 PDF
+- **回收站**：软删除、恢复、彻底删除
+- **其他**：暗黑模式、移动端底部导航
+
+## 技术栈
+
+- 原生 HTML / CSS / JavaScript（无构建步骤）
+- [Supabase](https://supabase.com)：Auth（邮箱密码）、Postgres（`letters` 表）、Storage（`letter-images` 公开桶）
+- CDN：`@supabase/supabase-js@2`、`lxgw-wenkai-webfont`、`html2canvas`、`jspdf`
+- 部署：Vercel（静态站点），仓库 `Xie081/our-letter`
+
+## 文件结构
+
+| 文件 | 说明 |
+|---|---|
+| `index.html` | 写信页（也承载登录/注册/重置密码/改邮箱入口） |
+| `letters.html` | 所有信件列表页 |
+| `recycle.html` | 回收站页 |
+| `app.js` | 全部业务逻辑（认证、收发信、图片、分页、导出等，三页共用） |
+| `shared.css` | 全局样式、主题变量、Toast、弹窗、卡片、底部导航 |
+| `style.css` / `letter-page.css` / `recycle-page.css` | 各页面专属样式 |
+| `favicon.svg` | 站点图标 |
+
+## Supabase 后端配置
+
+### 1. Auth → URL Configuration
+
+- **Site URL**：`https://你的域名/`（生产环境）
+- **Redirect URLs**：
+  - `https://你的域名/**`
+  - `http://localhost:3000/**`（本地开发）
+  - 若用 Vercel preview 链接，另加 `https://*-<team-slug>.vercel.app/**`
+
+### 2. Auth → Providers → Email
+
+- 启用 Email 登录；按需开启 **Confirm email** 与 **Secure email change**
+- 邮件模板（Confirm sign up / Reset Password / Confirm Email Change）中的链接使用 `{{ .ConfirmationURL }}`
+- 内置 SMTP 默认限制：**所有发邮件端点合计每小时 2 封**，且 `/auth/v1/recover` 有 60 秒冷却。需要更高频率时在 **Authentication → Emails → SMTP Settings** 配置自定义 SMTP，并关闭邮件服务的链接追踪
+
+### 3. 数据库表 `public.letters`
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | uuid / bigint | 主键 |
+| `sender` | text | 发件人邮箱（展示用） |
+| `sender_id` | uuid → `auth.users(id)` | **身份标识**，用于区分「我发出的 / 对方寄来」，改邮箱不受影响 |
+| `content` | text | 正文，图片以 `![img](url)` 形式内嵌 |
+| `paper_style` | text | 信纸样式 class |
+| `room_code` | text | 聊天室暗号 |
+| `is_deleted` | boolean | 软删除标记 |
+| `created_at` | timestamptz | 发送时间 |
+
+如需在已有旧表上补 `sender_id`：
+
+```sql
+ALTER TABLE public.letters
+  ADD COLUMN IF NOT EXISTS sender_id uuid REFERENCES auth.users(id) ON DELETE SET NULL;
+
+UPDATE public.letters l
+SET sender_id = u.id
+FROM auth.users u
+WHERE l.sender = u.email AND l.sender_id IS NULL;
+
+CREATE INDEX IF NOT EXISTS letters_sender_id_idx ON public.letters(sender_id);
+```
+
+### 4. 数据库表 `public.profiles`（用户名 / 个人资料）
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | uuid → `auth.users(id)` | 主键，与账号一一对应 |
+| `username` | text | 全局唯一用户名（大小写不敏感），2~20 字，显示在个人中心和信件署名 |
+| `avatar_url` | text | 预留头像地址（当前用用户名首字生成头像） |
+| `updated_at` | timestamptz | 更新时间 |
+
+完整建表 SQL（含 RLS、注册自动建资料行、已有账号补齐）：
+
+```sql
+CREATE TABLE IF NOT EXISTS public.profiles (
+  id uuid PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+  username text UNIQUE,
+  avatar_url text,
+  updated_at timestamptz DEFAULT now()
+);
+
+-- 大小写不敏感的唯一约束
+CREATE UNIQUE INDEX IF NOT EXISTS profiles_username_lower_idx
+  ON public.profiles (lower(username)) WHERE username IS NOT NULL;
+
+ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "登录后可查看资料" ON public.profiles;
+CREATE POLICY "登录后可查看资料" ON public.profiles
+  FOR SELECT TO authenticated USING (true);
+
+DROP POLICY IF EXISTS "仅可创建自己资料" ON public.profiles;
+CREATE POLICY "仅可创建自己资料" ON public.profiles
+  FOR INSERT TO authenticated WITH CHECK (auth.uid() = id);
+
+DROP POLICY IF EXISTS "仅可修改自己资料" ON public.profiles;
+CREATE POLICY "仅可修改自己资料" ON public.profiles
+  FOR UPDATE TO authenticated USING (auth.uid() = id) WITH CHECK (auth.uid() = id);
+
+CREATE OR REPLACE FUNCTION public.handle_new_user()
+RETURNS trigger AS $$
+BEGIN
+  INSERT INTO public.profiles (id) VALUES (new.id) ON CONFLICT (id) DO NOTHING;
+  RETURN new;
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER;
+
+DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
+CREATE TRIGGER on_auth_user_created
+  AFTER INSERT ON auth.users
+  FOR EACH ROW EXECUTE FUNCTION public.handle_new_user();
+
+INSERT INTO public.profiles (id)
+SELECT id FROM auth.users ON CONFLICT (id) DO NOTHING;
+```
+
+### 5. Storage
+
+- 公开 bucket：`letter-images`，用于存放信件配图及 `paper/*.png` 信纸纹理
+
+### 6. RLS
+
+当前 `letters` 表使用一条「登录后可读写」策略（ALL / public），即任何已登录用户可读写全部信件，房间隔离仅由前端查询条件保证，适合两人自用。若需更严格隔离，应补充基于 `room_code` 与 `sender_id` 的策略。`profiles` 表则允许所有登录用户读取用户名，仅本人可创建/修改自己的资料行。
+
+## 本地运行与部署
+
+由于使用 ES 模块外的普通脚本，可用任意静态服务器打开（不要直接双击 `file://`，否则 `location.origin` 为 `null`，邮件重置链接无法工作）：
+
+```bash
+# 任选一种
+npx serve .
+python -m http.server 3000
+```
+
+访问 `http://localhost:3000/index.html`，并把该地址加入 Supabase 的 Redirect URLs。
+
+推送到 `main` 分支后 Vercel 自动部署；前端配置在 `app.js` 顶部的 `SUPABASE_URL` / `SUPABASE_ANON_KEY`（anon key 可公开）。
+
+## 密码重置与改邮箱流程
+
+1. 登录页点「忘记密码？」→ 输入注册邮箱 → `auth.resetPasswordForEmail()` 发送邮件
+2. 点击邮件链接跳回 `/index.html`：
+   - 隐式流程 `#access_token=...&type=recovery` 由 SDK 解析并触发 `PASSWORD_RECOVERY`
+   - PKCE 流程 `?code=...` 由 `exchangeCodeForSession()` 处理
+   - 新版模板 `?token_hash=...&type=recovery` 由 `verifyOtp()` 处理
+3. 显示新密码表单 → `auth.updateUser({ password })` 更新后退出登录
+4. 登录后右上角「个人中心」→ 设置用户名、修改绑定邮箱、退出登录；改邮箱调用 `auth.updateUser({ email })`，开启 Secure email change 时需新旧邮箱都点确认链接才生效
+
+## 常见问题
+
+- **邮件链接报 `otp_expired`**：Supabase 邮件链接是一次性的，重复点击、邮箱安全扫描或 SMTP 链接追踪提前访问都会使其失效。重新发一封新邮件并立即点击一次；把 `no-reply@<项目ref>.mail.supabase.com` 加入白名单，关闭 SMTP 链接追踪。
+- **提示 `Email rate limit exceeded`**：内置 SMTP 每小时 2 封，需等待或配置自定义 SMTP。
+- **点击忘记密码没反应 / 没收到邮件**：`resetPasswordForEmail` 对未注册邮箱会静默成功不发送；确认邮箱已注册且已确认。
+- **发信报 `column "sender_id" does not exist`**：先在 Supabase SQL Editor 执行上面的 `sender_id` 迁移 SQL。
+- **设置用户名报 `relation "public.profiles" does not exist`**：先执行上面的 `profiles` 建表 SQL。
