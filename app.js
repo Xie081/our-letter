@@ -617,7 +617,7 @@ function initSidebar() {
         <span>🎋 今日小签</span><span class="fortune-dot" id="fortune-dot"></span>
       </button>
       <button type="button" class="sidebar-theme" id="sidebar-garden"><span>🌱 小盆栽</span></button>
-      <button type="button" class="sidebar-theme" id="sidebar-notes"><span>📝 随手记</span></button>
+      <button type="button" class="sidebar-theme" id="sidebar-notes"><span>✨ 感受此刻</span></button>
       <button type="button" class="sidebar-theme" id="sidebar-theme">🌙 暗黑模式</button>
     </div>
   `;
@@ -3743,7 +3743,7 @@ async function showGardenDialog() {
 }
 
 // ======================
-// 随手记 · 心情卡片手账
+// 感受此刻 · 心情卡片手账
 // ======================
 const NOTE_STYLES = [
   { id: "zao",  mood: "躁", name: "躁动", en: "RESTLESS", tag: "有点烦躁", box: "躁的箱子", color: "#944fcc" },
@@ -3932,7 +3932,7 @@ async function notesExportPdfLibs() {
 }
 
 async function showNotesDialog() {
-  if (!currentRoom) return showToast("请先选聊天室，再记随手记", "error");
+  if (!currentRoom) return showToast("请先选聊天室，再记录此刻", "error");
   if (document.querySelector(".notes-overlay")) return;
   let { rows, cloud, metaOk } = await notesLoad();
 
@@ -4049,21 +4049,21 @@ async function showNotesDialog() {
   function gridHtml() {
     const list = filteredRows();
     return list.length ? list.map(r => `<button type="button" class="note-card-btn" data-id="${escapeHtml(r.id)}">${cardHtml(r)}</button>`).join("")
-      : `<div class="notes-empty">${rows.length ? "这个纸箱里还没有卡片" : "还没有卡片，点「写一张」开始吧"}</div>`;
+      : `<div class="notes-empty">${rows.length ? "这个纸箱里还没有卡片" : "还没有卡片，点「感受此刻」开始吧"}</div>`;
   }
 
   function renderHome() {
     const boxes = allBoxes();
     view.innerHTML = `
       <div class="notes-head">
-        <h3>📝 随手记</h3>
+        <h3>✨ 感受此刻</h3>
         <p class="notes-sub">选一种今天的心情，把这一刻排成卡片</p>
       </div>
       ${tipHtml()}
       <div class="notes-toolbar">
         <input type="search" id="notes-search" class="notes-search" placeholder="搜一搜纸箱里的记录…" value="${escapeHtml(state.search)}">
         <button type="button" class="notes-tool-btn" id="notes-open-book">📖 我的本子</button>
-        <button type="button" class="notes-tool-btn notes-tool-primary" id="notes-compose-btn">✏️ 写一张</button>
+        <button type="button" class="notes-tool-btn notes-tool-primary" id="notes-compose-btn">✨ 感受此刻</button>
       </div>
       <div class="notes-boxes">
         <button type="button" class="notes-box-chip ${state.box === "all" ? "active" : ""}" data-box="all">全部</button>
@@ -4133,13 +4133,24 @@ async function showNotesDialog() {
     const dm = /^(\d{4})-(\d{2})-(\d{2})$/.exec(state.draft.date || noteLocalDate());
     const dd = dm ? new Date(Number(dm[1]), Number(dm[2]) - 1, Number(dm[3])) : new Date();
     const dateText = `今天是${dd.getFullYear()}年${dd.getMonth() + 1}月${dd.getDate()}日 周${"日一二三四五六"[dd.getDay()]}`;
+    overlay.classList.toggle("mood-chosen-bg", !!chosen);
+    box.classList.toggle("mood-chosen-bg", !!chosen);
     view.innerHTML = `
-      <div class="mood-picker">
+      <div class="mood-picker ${chosen ? "is-chosen" : ""}">
+        <svg class="mood-petals" viewBox="0 0 400 520" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+          <g fill="#efede8">
+            <ellipse cx="200" cy="145" rx="58" ry="132" transform="rotate(0 200 260)"/>
+            <ellipse cx="200" cy="145" rx="58" ry="132" transform="rotate(60 200 260)"/>
+            <ellipse cx="200" cy="145" rx="58" ry="132" transform="rotate(120 200 260)"/>
+            <ellipse cx="200" cy="145" rx="58" ry="132" transform="rotate(180 200 260)"/>
+            <ellipse cx="200" cy="145" rx="58" ry="132" transform="rotate(240 200 260)"/>
+            <ellipse cx="200" cy="145" rx="58" ry="132" transform="rotate(300 200 260)"/>
+          </g>
+        </svg>
         <div class="mood-top">
           <button type="button" class="mood-back" id="mood-back" aria-label="返回">‹</button>
           <div class="mood-date">${escapeHtml(dateText)}</div>
-          <div class="mood-title" id="mood-title">${chosen ? "你选择了" : "感受一下今天"}</div>
-          <div class="mood-chosen ${chosen ? "is-visible" : "is-empty"}" id="mood-chosen">${chosen ? escapeHtml(chosen.mood) : "轻点一只，让感受浮出来"}</div>
+          <div class="mood-headline">如果有感受想停留<br>就选下它吧</div>
         </div>
         <div class="mood-stage ${chosen ? "has-selection" : ""}" id="mood-stage">
           ${NOTE_STYLES.map((s, i) => `
@@ -4150,30 +4161,34 @@ async function showNotesDialog() {
           <span class="mood-deco mood-deco-2">✳</span>
           <span class="mood-deco mood-deco-3">✳</span>
         </div>
-        <div class="mood-actions">
-          <button type="button" class="mood-btn mood-btn-ghost" id="mood-reshuffle">重新感受</button>
-          <button type="button" class="mood-btn mood-btn-next" id="mood-next">下一步</button>
+        <div class="mood-bottom">
+          <div class="mood-word ${chosen ? "is-visible" : ""}" id="mood-chosen">${chosen ? `…${escapeHtml(chosen.mood)}…` : "…呼…"}</div>
+          <div class="mood-actions">
+            <button type="button" class="mood-btn mood-btn-ghost" id="mood-reshuffle">重新感受</button>
+            <button type="button" class="mood-btn mood-btn-next" id="mood-next">下一步</button>
+          </div>
         </div>
       </div>
     `;
+    const picker = view.querySelector(".mood-picker");
     const stage = view.querySelector("#mood-stage");
-    const titleEl = view.querySelector("#mood-title");
     const chosenEl = view.querySelector("#mood-chosen");
     const monsters = [...view.querySelectorAll(".mood-monster[data-mood]")];
     const pickMood = (id) => {
       state.style = noteStyle(id).id;
       state.moodPicked = true;
       const s = noteStyle(state.style);
+      picker.classList.add("is-chosen");
+      overlay.classList.add("mood-chosen-bg");
+      box.classList.add("mood-chosen-bg");
       stage.classList.add("has-selection");
       monsters.forEach(btn => {
         const active = btn.dataset.mood === s.id;
         btn.classList.toggle("is-selected", active);
         btn.setAttribute("aria-pressed", String(active));
       });
-      titleEl.textContent = "你选择了";
-      chosenEl.classList.remove("is-empty");
       chosenEl.classList.remove("is-visible");
-      chosenEl.textContent = s.mood;
+      chosenEl.textContent = `…${s.mood}…`;
       void chosenEl.offsetWidth;
       chosenEl.classList.add("is-visible");
     };
@@ -4419,7 +4434,7 @@ async function showNotesDialog() {
     return `<div class="notes-book-page notes-book-inner-page">
       <div class="notes-book-ruled">
         <div class="notes-book-page-head">
-          <span>${Number(c.by)} 年 ${Number(c.bm)} 月 · 我的随手记</span>
+          <span>${Number(c.by)} 年 ${Number(c.bm)} 月 · 感受此刻</span>
           <span>${idx} / ${c.total}</span>
         </div>
         <div class="notes-book-day-head">
@@ -4440,7 +4455,7 @@ async function showNotesDialog() {
           <div class="notes-book-cover-mid">
             <span class="notes-book-cover-icon">${c.full ? "✨" : "🌱"}</span>
             <h4>${Number(c.by)} 年 ${Number(c.bm)} 月</h4>
-            <p>我的随手记本子</p>
+            <p>感受此刻 · 我的本子</p>
           </div>
           <div class="notes-book-cover-foot">
             <span>收了 ${c.cardTotal} 张卡片 · ${c.total} 天${c.full ? " · 已装订成册" : ` · 再写 ${NOTE_BOOK_FULL - c.cardTotal} 张就成册`}</span>
@@ -4587,7 +4602,7 @@ async function showNotesDialog() {
         const pages = [`
           <div style="height:520px;border-radius:14px;background:${state.bookColor};display:flex;flex-direction:column;justify-content:space-between;padding:32px;color:#4a3f36;font-family:serif;">
             <div style="font-size:11px;letter-spacing:2px;opacity:.7;">MY LITTLE BOOK · ${state.bookMonth}</div>
-            <div style="text-align:center;"><div style="font-size:40px;">${full ? "✨" : "🌱"}</div><h2 style="margin:12px 0 4px;">${Number(by)} 年 ${Number(bm)} 月</h2><p style="margin:0;font-size:14px;">我的随手记本子</p></div>
+            <div style="text-align:center;"><div style="font-size:40px;">${full ? "✨" : "🌱"}</div><h2 style="margin:12px 0 4px;">${Number(by)} 年 ${Number(bm)} 月</h2><p style="margin:0;font-size:14px;">感受此刻 · 我的本子</p></div>
             <div style="font-size:12px;opacity:.75;">收了 ${bookCtx.cardTotal} 张卡片 · ${total} 天</div>
           </div>`,
           ...days.map((_, i) => bookPageHtml(i + 1))];
@@ -4602,7 +4617,7 @@ async function showNotesDialog() {
           pdf.addImage(imgData, "JPEG", (210 - w) / 2, Math.max(10, (297 - Math.min(h, 270)) / 2), w, Math.min(h, 270));
         }
         stage.remove();
-        pdf.save(`${state.bookMonth} 我的随手记.pdf`);
+        pdf.save(`${state.bookMonth} 感受此刻.pdf`);
         showToast("本子已存成 PDF", "success");
       } catch (e) {
         showToast("导出失败：" + (e?.message || "请稍后重试"), "error");
@@ -4617,6 +4632,8 @@ async function showNotesDialog() {
     const isMood = state.view === "mood";
     overlay.classList.toggle("mood-mode", isMood);
     box.classList.toggle("mood-mode", isMood);
+    overlay.classList.toggle("mood-chosen-bg", isMood && state.moodPicked);
+    box.classList.toggle("mood-chosen-bg", isMood && state.moodPicked);
     if (isMood) renderMood();
     else if (state.view === "compose") renderCompose();
     else if (state.view === "detail") renderDetail();
