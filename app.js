@@ -8,12 +8,19 @@ const client = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 // 从重置密码邮件跳回时 URL 里带 type=recovery。
 // 必须在 SDK 异步清理 URL 之前同步取到，所以放在脚本顶层。
-let isRecovering = /(?:^|[#&?])type=recovery(?:&|$)/.test(location.hash)
-  || /(?:^|[#&?])type=recovery(?:&|$)/.test(location.search);
+let isRecovering = /(?:^|[#&?])type=recovery(?:&|=|$)/.test(location.hash + "&" + location.search);
 
-// SDK 解析出恢复会话时会触发 PASSWORD_RECOVERY（隐式流程）
+// Supabase 校验邮件链接失败时会在 hash 里带回 error_code（如 otp_expired）
+const authLinkErrorParams = new URLSearchParams(location.hash.replace(/^#/, ""));
+const authLinkErrorCode = authLinkErrorParams.get("error_code");
+const hasAuthLinkError = !!authLinkErrorCode;
+
+// 以 SDK 的 PASSWORD_RECOVERY 事件为准：恢复会话真正建立成功时才拉起重置表单
 client.auth.onAuthStateChange((event) => {
-  if (event === "PASSWORD_RECOVERY") showResetPasswordUI();
+  if (event === "PASSWORD_RECOVERY") {
+    isRecovering = true;
+    showResetPasswordUI();
+  }
 });
 
 let selectedImages = [];
@@ -61,7 +68,7 @@ function showToast(message, type) {
   setTimeout(() => {
     toast.classList.remove("show");
     setTimeout(() => toast.remove(), 300);
-  }, 2600);
+  }, type === "error" ? 5000 : 2600);
 }
 
 function showConfirm(message) {
@@ -308,13 +315,15 @@ function openImageViewer(src) {
 // ======================
 window.addEventListener("load", () => {
   checkAuth();
-  checkRecoveryFlow();
+  if (hasAuthLinkError) handleAuthLinkError();
+  else checkRecoveryFlow();
 });
 
 async function checkAuth() {
   const { data: { user } } = await client.auth.getUser();
   if (!user) return;
   applyRoom();
+  initChangeEmailEntry();
 }
 
 // ======================
@@ -384,16 +393,70 @@ async function switchRoom() {
   applyRoom();
 }
 
+// 登录后在右上角显示「修改绑定邮箱」入口（三个页面共用，不用改 HTML）
+function initChangeEmailEntry() {
+  if (document.getElementById("btn-change-email") || isRecovering) return;
+  const btn = document.createElement("button");
+  btn.id = "btn-change-email";
+  btn.className = "btn-link";
+  btn.textContent = "修改绑定邮箱";
+  btn.style.cssText = "position:fixed;right:16px;top:68px;z-index:100;width:auto;padding:6px 10px;border-radius:999px;background:var(--bg-surface);border:1px solid var(--border-light);text-decoration:none;";
+  btn.addEventListener("click", showChangeEmailDialog);
+  document.body.appendChild(btn);
+}
+
+async function showChangeEmailDialog() {
+  const { data: { user } } = await client.auth.getUser();
+  if (!user) return showToast("请先登录", "error");
+
+  const overlay = document.createElement("div");
+  overlay.className = "confirm-overlay";
+  const box = document.createElement("div");
+  box.className = "confirm-box";
+  const title = document.createElement("p");
+  title.textContent = "当前邮箱：" + user.email + "。请输入新邮箱，提交后需到新邮箱和旧邮箱分别点击确认链接才生效。";
+  const input = document.createElement("input");
+  input.type = "email";
+  input.placeholder = "新邮箱地址";
+  const actions = document.createElement("div");
+  actions.className = "confirm-actions";
+  const cancel = document.createElement("button");
+  cancel.className = "confirm-cancel";
+  cancel.textContent = "取消";
+  const ok = document.createElement("button");
+  ok.className = "confirm-ok";
+  ok.textContent = "提交修改";
+
+  cancel.addEventListener("click", () => overlay.remove());
+  ok.addEventListener("click", async () => {
+    const newEmail = input.value.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newEmail)) return showToast("新邮箱格式不正确", "error");
+    if (newEmail.toLowerCase() === user.email.toLowerCase()) return showToast("新邮箱与当前邮箱相同", "error");
+    ok.disabled = true;
+    const { error } = await client.auth.updateUser({ email: newEmail });
+    ok.disabled = false;
+    if (error) return showToast("修改失败：" + error.message, "error");
+    overlay.remove();
+    showToast("已提交，请到新旧两个邮箱分别点击确认链接后生效", "success");
+  });
+
+  actions.append(cancel, ok);
+  box.append(title, input, actions);
+  overlay.appendChild(box);
+  document.body.appendChild(overlay);
+}
+
 // 显示重置密码界面：隐藏登录/注册相关元素，只留新密码输入
 function showResetPasswordUI() {
   isRecovering = true;
+  document.getElementById("btn-change-email")?.remove();
 
   const authSection = document.getElementById("auth-section");
   const roomSection = document.getElementById("room-section");
   const letterSection = document.getElementById("letter-section");
   const resetSection = document.getElementById("reset-pwd-section");
 
-  // 只有 index.html 有重置表单；落在别的页面就跳回首页并保留恢复标记
+  // 三个页面都有重置表单；若落到缺少表单的页面则跳回首页并保留恢复标记
   if (!resetSection) {
     const marker = /type=recovery/.test(location.hash) ? location.hash : "#type=recovery";
     location.replace("index.html" + marker);
@@ -403,6 +466,8 @@ function showResetPasswordUI() {
   if (authSection) authSection.style.display = "block";
   if (roomSection) roomSection.style.display = "none";
   if (letterSection) letterSection.style.display = "none";
+  const bottomNav = document.getElementById("bottom-nav");
+  if (bottomNav) bottomNav.classList.remove("is-visible");
 
   document.querySelectorAll("#email, #password, #btn-login, #btn-register, #btn-forgot")
     .forEach(el => { el.style.display = "none"; });
@@ -413,18 +478,96 @@ function showResetPasswordUI() {
   if (sub) sub.textContent = "请设置一个新密码";
 
   resetSection.style.display = "block";
+
+  // 链接失效时给用户一个返回登录的入口
+  if (!document.getElementById("btn-back-login")) {
+    const backBtn = document.createElement("button");
+    backBtn.id = "btn-back-login";
+    backBtn.className = "btn-link";
+    backBtn.textContent = "返回登录";
+    backBtn.style.cssText = "display:block; margin:8px auto 0;";
+    backBtn.addEventListener("click", () => location.replace(location.pathname));
+    resetSection.appendChild(backBtn);
+  }
 }
 
-// 检测是否从重置密码邮件链接跳转回来
-async function checkRecoveryFlow() {
-  if (!isRecovering) return;
+// 邮件链接失效（一次性 token 被重复使用、被邮箱安全扫描提前访问、或已过期）
+function handleAuthLinkError() {
+  const desc = authLinkErrorParams.get("error_description") || "";
+  const tip = authLinkErrorCode === "otp_expired"
+    ? "重置链接已失效或已被邮箱安全扫描提前访问，请重新发送邮件并立即点击（仅点一次）"
+    : "重置链接不可用：" + desc;
 
-  // Supabase SDK 会自动从 hash 中解析 token 并设置 session
-  const { data: { user } } = await client.auth.getUser();
-  if (user) {
+  const overlay = document.createElement("div");
+  overlay.className = "confirm-overlay";
+
+  const box = document.createElement("div");
+  box.className = "confirm-box";
+
+  const text = document.createElement("p");
+  text.textContent = tip;
+
+  const actions = document.createElement("div");
+  actions.className = "confirm-actions";
+
+  const backBtn = document.createElement("button");
+  backBtn.className = "confirm-ok";
+  backBtn.textContent = "返回登录";
+  backBtn.addEventListener("click", () => location.replace(location.pathname));
+
+  actions.appendChild(backBtn);
+  box.append(text, actions);
+  overlay.appendChild(box);
+  document.body.appendChild(overlay);
+
+  history.replaceState(null, "", location.pathname);
+}
+
+// 检测是否从重置密码邮件链接跳转回来，兼容隐式流程 / PKCE / token_hash 三种形态
+async function checkRecoveryFlow() {
+  if (hasAuthLinkError) return;
+
+  const query = new URLSearchParams(location.search);
+  const hash = new URLSearchParams(location.hash.replace(/^#/, ""));
+
+  // 情形 1：PKCE 流程跳回 ?code=xxx
+  const code = query.get("code");
+  if (code) {
+    const { error } = await client.auth.exchangeCodeForSession(code);
+    if (error) {
+      showToast("重置链接无效或已过期：" + error.message, "error");
+      history.replaceState(null, "", location.pathname);
+    } else {
+      showResetPasswordUI();
+    }
+    return;
+  }
+
+  // 情形 2：新版模板 ?token_hash=xxx&type=recovery
+  const tokenHash = query.get("token_hash") || hash.get("token_hash");
+  const type = query.get("type") || hash.get("type");
+  if (tokenHash && type === "recovery") {
+    const { error } = await client.auth.verifyOtp({ type: "recovery", token_hash: tokenHash });
+    if (error) {
+      showToast("重置链接无效或已过期：" + error.message, "error");
+      history.replaceState(null, "", location.pathname);
+    } else {
+      showResetPasswordUI();
+    }
+    return;
+  }
+
+  // 情形 3：隐式流程 #access_token=...&type=recovery，SDK 已解析
+  if (!isRecovering) return;
+  // 给 PASSWORD_RECOVERY 事件一点时间，避免竞态下误清 token
+  await new Promise(r => setTimeout(r, 600));
+  if (isRecovering) return; // 事件已触发并拉起表单
+  const { data: { session } } = await client.auth.getSession();
+  if (session) {
     showResetPasswordUI();
   } else {
     showToast("重置密码链接无效或已过期，请重新发送", "error");
+    history.replaceState(null, "", location.pathname);
   }
 }
 
@@ -438,7 +581,7 @@ async function register() {
 
   const { error } = await client.auth.signUp({ email, password });
   if (error) showToast(error.message, "error");
-  else showToast("注册成功！请登录", "success");
+  else showToast("注册成功！请先到邮箱点击确认链接，再回来登录", "success");
 }
 
 async function login() {
@@ -455,27 +598,43 @@ async function forgotPassword() {
   const email = document.getElementById("email").value.trim();
   if (!email) return showToast("请先输入邮箱地址", "error");
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return showToast("邮箱格式不正确", "error");
+  if (location.protocol === "file:") return showToast("请通过线上网址或本地服务器打开页面后再重置密码", "error");
 
-  const { error } = await client.auth.resetPasswordForEmail(email, {
-    redirectTo: location.origin + location.pathname,
-  });
-  if (error) showToast(error.message, "error");
-  else showToast("重置密码邮件已发送，请查收邮箱", "success");
+  const btn = document.getElementById("btn-forgot");
+  if (btn) btn.disabled = true;
+  try {
+    const { error } = await client.auth.resetPasswordForEmail(email, {
+      redirectTo: location.origin + "/index.html",
+    });
+    if (error) {
+      console.error("重置密码邮件发送失败:", error);
+      const msg = (error.status === 429 || /rate limit/i.test(error.message || ""))
+        ? "发送过于频繁（内置邮件每小时限 2 封），请稍后重试或配置自定义 SMTP"
+        : "发送失败：" + error.message;
+      return showToast(msg, "error");
+    }
+    showToast("若该邮箱已注册，重置邮件已发出，请查收并立即点击（仅点一次）", "success");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 
 async function resetPassword() {
   const newPassword = document.getElementById("new-password").value;
   if (newPassword.length < 6) return showToast("新密码至少 6 位", "error");
 
+  const { data: { session } } = await client.auth.getSession();
+  if (!session) return showToast("重置会话已失效，请重新发送重置邮件", "error");
+
   const { error } = await client.auth.updateUser({ password: newPassword });
-  if (error) showToast(error.message, "error");
-  else {
-    showToast("密码重置成功！", "success");
-    isRecovering = false;
-    // 清掉 URL 里的 recovery token，避免刷新后仍停在重置界面
-    history.replaceState(null, "", location.pathname);
-    setTimeout(() => location.reload(), 800);
-  }
+  if (error) return showToast(error.message, "error");
+
+  showToast("密码重置成功！", "success");
+  isRecovering = false;
+  await client.auth.signOut();
+  // 清掉 URL 里的 recovery token，避免刷新后仍停在重置界面
+  history.replaceState(null, "", location.pathname);
+  setTimeout(() => location.reload(), 800);
 }
 
 // ======================
@@ -525,7 +684,8 @@ async function sendLetter() {
     if (!currentRoom) return showToast("请先输入聊天室暗号", "error");
 
     const { error } = await client.from("letters").insert([{
-      sender: user.email,
+      sender: user.email,      // 保留仅作展示
+      sender_id: user.id,      // 真正的身份标识
       content: finalContent,
       paper_style: selectedPaper,
       room_code: currentRoom,
@@ -570,9 +730,9 @@ async function loadLetters() {
     .order("created_at", { ascending: false });
 
   if (filterType === "me") {
-    query = query.eq("sender", user.email);
+    query = query.eq("sender_id", user.id);
   } else {
-    query = query.neq("sender", user.email);
+    query = query.neq("sender_id", user.id);
   }
 
   const start = (lettersPage - 1) * PAGE_SIZE;
@@ -595,7 +755,7 @@ async function loadLetters() {
     renderEmptyState(list, "✉️", filterType === "me" ? "你还没有寄出过信" : "还没有收到信");
   } else {
     data.forEach(letter => {
-      list.appendChild(buildLetterCard(letter, user.email, "normal"));
+      list.appendChild(buildLetterCard(letter, user, "normal"));
     });
   }
 
@@ -604,8 +764,10 @@ async function loadLetters() {
 }
 
 // 生成信件卡片（信箱和回收站共用）
-function buildLetterCard(letter, myEmail, mode) {
-  const isMine = letter.sender === myEmail;
+function buildLetterCard(letter, user, mode) {
+  const isMine = letter.sender_id
+    ? letter.sender_id === user.id
+    : letter.sender === user.email;   // 兼容个别没回填上的旧数据
   const paper = letter.paper_style || "paper-white";
   const previewText = letter.content.replace(/!\[img]\(.*?\)/g, "[图片]");
   const imageUrls = [];
@@ -1044,7 +1206,7 @@ async function loadRecycle() {
     renderEmptyState(list, "🗑️", "回收站是空的");
   } else {
     data.forEach(letter => {
-      list.appendChild(buildLetterCard(letter, user.email, "recycle"));
+      list.appendChild(buildLetterCard(letter, user, "recycle"));
     });
   }
 
