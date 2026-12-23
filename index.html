@@ -4,11 +4,11 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="theme-color" content="#f0eadd">
-<title>写一封信</title>
+<title>我们的信</title>
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/lxgw-wenkai-webfont@1.7.0/style.css" media="print" onload="this.media='all'">
 <link rel="stylesheet" href="shared.css">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="home-page.css">
 </head>
 <body>
 <button class="dark-toggle" id="darkToggle">🌙</button>
@@ -34,35 +34,52 @@
   <button id="btn-enter-room">进入聊天室</button>
 </div>
 
-<div id="letter-section" style="display:none;">
-  <div class="top-nav" style="display:flex; gap:8px; margin-bottom:10px;">
-    <button onclick="window.location.href='letters.html'" style="flex:1;">查看所有信件</button>
-    <button onclick="window.location.href='recycle.html'" style="flex:1;">进入回收站</button>
+<div id="home-section" style="display:none;">
+  <div class="home-head">
+    <h2 class="home-greeting" id="home-greeting">你好</h2>
+    <p class="home-date" id="home-date"></p>
   </div>
 
-  <h2>写一封信</h2>
+  <a class="home-write-card" href="write.html">
+    <span class="home-write-title">给 TA 写一封信</span>
+    <span class="home-write-sub">挑一张信纸，把今天想说的话慢慢放进去。</span>
+    <span class="home-write-btn">提笔 ↗</span>
+  </a>
 
-  <div class="paper-picker" id="paperPicker">
-    <button type="button" class="paper-swatch paper-white active" data-paper="paper-white"><span>纯白</span></button>
-    <button type="button" class="paper-swatch paper-blue" data-paper="paper-blue"><span>蓝色星星</span></button>
-    <button type="button" class="paper-swatch paper-green" data-paper="paper-green"><span>绿色星星</span></button>
-    <button type="button" class="paper-swatch paper-red" data-paper="paper-red"><span>红色星星</span></button>
-    <button type="button" class="paper-swatch paper-whiteimg" data-paper="paper-whiteimg"><span>白色纹理</span></button>
-    <button type="button" class="paper-swatch paper-yellow" data-paper="paper-yellow"><span>黄色信纸</span></button>
+  <div class="home-entry-grid">
+    <a class="home-entry-card" href="letters.html">
+      <span class="home-entry-title">所有信件</span>
+      <span class="home-entry-sub" id="home-letters-sub">慢慢翻一翻</span>
+    </a>
+    <a class="home-entry-card" href="recycle.html">
+      <span class="home-entry-title">回收站</span>
+      <span class="home-entry-sub" id="home-recycle-sub">收着一些旧信</span>
+    </a>
   </div>
 
-  <div class="upload-area">
-    <input type="file" id="imageInput" accept="image/*" multiple style="display:none;">
-    <button id="btn-upload-image">📷选择图片</button>
-    <div id="imagePreview"></div>
+  <div class="home-daily-grid">
+    <button type="button" class="home-daily-card" id="home-poem">
+      <span class="home-daily-label">今日一诗</span>
+      <span class="home-daily-title" id="home-poem-title">今日一诗</span>
+      <span class="home-daily-lines" id="home-poem-lines">正在翻页…</span>
+    </button>
+    <button type="button" class="home-daily-card" id="home-fortune">
+      <span class="home-daily-label">今日小签</span>
+      <span class="home-daily-title" id="home-fortune-level">正在翻签…</span>
+      <span class="home-daily-lines" id="home-fortune-items">…</span>
+    </button>
   </div>
 
-  <textarea id="content" placeholder="今天想说点什么~"></textarea>
-  <button id="btn-send">发送信件</button>
+  <button type="button" class="home-weather-bar" id="home-weather">
+    <span id="home-weather-text">看看两边今天的天气</span>
+  </button>
+
+  <div class="home-foot" id="home-foot"></div>
 </div>
 
 <nav class="bottom-nav" id="bottom-nav">
-  <a href="index.html" class="bottom-nav-item" data-page="index"><span class="nav-icon">✍️</span>写信</a>
+  <a href="index.html" class="bottom-nav-item" data-page="home"><span class="nav-icon">🏠</span>首页</a>
+  <a href="write.html" class="bottom-nav-item" data-page="write"><span class="nav-icon">✍️</span>写信</a>
   <a href="letters.html" class="bottom-nav-item" data-page="letters"><span class="nav-icon">✉️</span>信件</a>
   <a href="recycle.html" class="bottom-nav-item" data-page="recycle"><span class="nav-icon">🗑️</span>回收站</a>
 </nav>

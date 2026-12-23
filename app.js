@@ -50,7 +50,8 @@ function getCurrentPage() {
   const path = location.pathname;
   if (path.endsWith("letters.html")) return "letters";
   if (path.endsWith("recycle.html")) return "recycle";
-  return "index";
+  if (path.endsWith("write.html")) return "write";
+  return "home";
 }
 
 // ======================
@@ -395,7 +396,7 @@ async function checkAuth() {
 function applyRoom() {
   const authSection = document.getElementById("auth-section");
   const roomSection = document.getElementById("room-section");
-  const letterSection = document.getElementById("letter-section");
+  const contentSection = document.getElementById("home-section") || document.getElementById("letter-section");
   const bottomNav = document.getElementById("bottom-nav");
 
   // 重置密码优先：不要让登录态把重置表单冲掉
@@ -406,21 +407,22 @@ function applyRoom() {
 
   if (authSection) authSection.style.display = "none";
   if (bottomNav) bottomNav.classList.toggle("is-visible", !!currentRoom);
-  if (!roomSection || !letterSection) return;
+  if (!roomSection || !contentSection) return;
 
   if (!currentRoom) {
     roomSection.style.display = "block";
-    letterSection.style.display = "none";
+    contentSection.style.display = "none";
     hideSidebar();
     return;
   }
 
   roomSection.style.display = "none";
-  letterSection.style.display = "block";
+  contentSection.style.display = "block";
   showSidebar();
   loadDraft();
 
   const page = getCurrentPage();
+  if (page === "home") loadHome();
   if (page === "letters") { lettersPage = 1; loadLettersFilter("other"); }
   if (page === "recycle") { recyclePage = 1; loadRecycle(); }
 }
@@ -491,7 +493,8 @@ function initSidebar() {
       <button type="button" id="sidebar-switch-room">切换聊天室</button>
     </div>
     <nav class="sidebar-nav">
-      <a href="index.html" data-page="index"><span>✍️</span>写信</a>
+      <a href="index.html" data-page="home"><span>🏠</span>首页</a>
+      <a href="write.html" data-page="write"><span>✍️</span>写信</a>
       <a href="letters.html" data-page="letters"><span>✉️</span>信件</a>
       <a href="recycle.html" data-page="recycle"><span>🗑️</span>回收站</a>
     </nav>
@@ -1968,6 +1971,119 @@ function showLifeDialog() {
   document.body.appendChild(overlay);
 }
 
+// ======================
+// 门户首页：今日一诗 + 今日小签 + 两地天气 + 我们的日子
+// ======================
+function homeGreeting() {
+  const h = new Date().getHours();
+  if (h < 5) return "夜深了";
+  if (h < 9) return "早上好";
+  if (h < 12) return "上午好";
+  if (h < 14) return "中午好";
+  if (h < 18) return "下午好";
+  return "晚上好";
+}
+
+function homeLettersSeenKey() {
+  return `letters-seen:${currentUserId || "guest"}:${currentRoom || "none"}`;
+}
+
+async function loadHome() {
+  const home = document.getElementById("home-section");
+  if (!home) return;
+
+  const day = getDayPoem();
+  const greetingEl = document.getElementById("home-greeting");
+  const dateEl = document.getElementById("home-date");
+  if (greetingEl) greetingEl.textContent = homeGreeting();
+  if (dateEl) {
+    const lunar = day.lunarLabel.replace(/^农历 /, "");
+    const week = (day.dateLabel.split(" · ")[1] || "").trim();
+    dateEl.textContent = [lunar, week, day.tag].filter(Boolean).join(" · ");
+  }
+
+  const poemTitle = document.getElementById("home-poem-title");
+  const poemLines = document.getElementById("home-poem-lines");
+  if (poemTitle) poemTitle.textContent = day.poem?.t || day.tag || "今日一诗";
+  if (poemLines) poemLines.textContent = (day.poem?.l || []).slice(0, 2).join("\n");
+  const poemBtn = document.getElementById("home-poem");
+  if (poemBtn) poemBtn.onclick = showPoemDialog;
+
+  const fortuneLevel = document.getElementById("home-fortune-level");
+  const fortuneItems = document.getElementById("home-fortune-items");
+  if (fortuneLevel) fortuneLevel.textContent = "翻签中…";
+  if (fortuneItems) fortuneItems.textContent = "…";
+  const fortuneBtn = document.getElementById("home-fortune");
+  if (fortuneBtn) fortuneBtn.onclick = showFortuneDialog;
+  getDailyFortune().then(f => {
+    if (!home.isConnected) return;
+    if (fortuneLevel) fortuneLevel.textContent = f.level;
+    if (fortuneItems) fortuneItems.textContent = "宜 " + f.yi.slice(0, 2).join(" · ") + "\n忌 " + f.ji.slice(0, 2).join(" · ");
+  }).catch(() => {
+    if (fortuneItems) fortuneItems.textContent = "点开翻一张吧";
+  });
+
+  const weatherText = document.getElementById("home-weather-text");
+  const weatherBtn = document.getElementById("home-weather");
+  if (weatherBtn) weatherBtn.onclick = showLifeDialog;
+  (async () => {
+    try {
+      const cities = await lifeSyncCities();
+      if (!cities || !home.isConnected) return;
+      const parts = [];
+      for (const city of [cities.me, cities.ta]) {
+        if (!city) continue;
+        try {
+          const w = await lifeGetWeather(city);
+          parts.push(`${city.name} ${w.temp}° ${w.desc}`);
+        } catch (_) {
+          parts.push(`${city.name} 天气暂缺`);
+        }
+      }
+      if (weatherText) weatherText.textContent = parts.length ? parts.join("　·　") : "点此设置两地天气";
+    } catch (_) {
+      if (weatherText) weatherText.textContent = "看看两边今天的天气";
+    }
+  })();
+
+  const lettersSub = document.getElementById("home-letters-sub");
+  const recycleSub = document.getElementById("home-recycle-sub");
+  const foot = document.getElementById("home-foot");
+  try {
+    const { data, error } = await client.from("letters")
+      .select("created_at, is_deleted, sender_id")
+      .eq("room_code", currentRoom);
+    if (error) throw error;
+    const rows = data || [];
+    const valid = rows.filter(r => !r.is_deleted);
+    const recycled = rows.filter(r => r.is_deleted);
+    if (lettersSub) lettersSub.textContent = `互通 ${valid.length} 封`;
+    if (recycleSub) recycleSub.textContent = `收着 ${recycled.length} 封旧信`;
+
+    const seenRaw = localStorage.getItem(homeLettersSeenKey());
+    const seen = seenRaw || new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const unread = valid.filter(r => r.sender_id !== currentUserId && r.created_at > seen).length;
+    if (lettersSub && unread > 0) lettersSub.textContent += ` · ${unread} 封新信`;
+
+    if (valid.length) {
+      const dates = valid.map(r => {
+        if (!r.created_at) return "";
+        const dt = new Date(r.created_at);
+        if (isNaN(dt.getTime())) return "";
+        return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+      }).filter(Boolean);
+      const first = dates.slice().sort()[0];
+      const [y, m, d] = first.split("-");
+      if (foot && y) foot.textContent = `第一封信写于 ${y} 年 ${Number(m)} 月 ${Number(d)} 日 · 一起写过 ${new Set(dates).size} 天`;
+    } else if (foot) {
+      foot.textContent = "还没有信，先写第一封吧";
+    }
+  } catch (_) {
+    if (lettersSub) lettersSub.textContent = "慢慢翻一翻";
+    if (recycleSub) recycleSub.textContent = "收着一些旧信";
+  }
+}
+
 // 显示重置密码界面：隐藏登录/注册相关元素，只留新密码输入
 function showResetPasswordUI() {
   isRecovering = true;
@@ -1977,9 +2093,10 @@ function showResetPasswordUI() {
   const authSection = document.getElementById("auth-section");
   const roomSection = document.getElementById("room-section");
   const letterSection = document.getElementById("letter-section");
+  const homeSection = document.getElementById("home-section");
   const resetSection = document.getElementById("reset-pwd-section");
 
-  // 三个页面都有重置表单；若落到缺少表单的页面则跳回首页并保留恢复标记
+  // 四个页面都有重置表单；若落到缺少表单的页面则跳回首页并保留恢复标记
   if (!resetSection) {
     const marker = /type=recovery/.test(location.hash) ? location.hash : "#type=recovery";
     location.replace("index.html" + marker);
@@ -1989,6 +2106,7 @@ function showResetPasswordUI() {
   if (authSection) authSection.style.display = "block";
   if (roomSection) roomSection.style.display = "none";
   if (letterSection) letterSection.style.display = "none";
+  if (homeSection) homeSection.style.display = "none";
   const bottomNav = document.getElementById("bottom-nav");
   if (bottomNav) bottomNav.classList.remove("is-visible");
 
@@ -2262,6 +2380,9 @@ async function loadLetters() {
   const { data, count } = await query.range(start, end);
   lettersTotal = count || 0;
   allLetterData = data;
+  if (filterType === "other") {
+    try { localStorage.setItem(homeLettersSeenKey(), new Date().toISOString()); } catch (_) {}
+  }
   await loadUsernames((data || []).map(l => l.sender_id));
 
   // 如果当前页没数据了，回退到上一页
