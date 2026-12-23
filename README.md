@@ -80,6 +80,8 @@ CREATE INDEX IF NOT EXISTS letters_sender_id_idx ON public.letters(sender_id);
 | `id` | uuid → `auth.users(id)` | 主键，与账号一一对应 |
 | `username` | text | 全局唯一用户名（大小写不敏感），2~20 字，显示在个人中心和信件署名 |
 | `avatar_url` | text | 自定义头像地址（可选，存于 `letter-images` 桶的 `avatars/` 目录；未设置时为白色圆形占位，更换/移除时自动删除旧图） |
+| `city_name` | text | 生活角落「我的城市」，定位或手填后写入，供对方自动同步 |
+| `city_lat` / `city_lon` | double precision | 城市经纬度，用于精确查询天气 |
 | `updated_at` | timestamptz | 更新时间 |
 
 完整建表 SQL（含 RLS、注册自动建资料行、已有账号补齐）：
@@ -89,8 +91,16 @@ CREATE TABLE IF NOT EXISTS public.profiles (
   id uuid PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
   username text UNIQUE,
   avatar_url text,
+  city_name text,
+  city_lat double precision,
+  city_lon double precision,
   updated_at timestamptz DEFAULT now()
 );
+
+-- 已建过 profiles 表时，仅需补执行下面三条
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS city_name text;
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS city_lat double precision;
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS city_lon double precision;
 
 -- 大小写不敏感的唯一约束
 CREATE UNIQUE INDEX IF NOT EXISTS profiles_username_lower_idx
@@ -133,7 +143,7 @@ SELECT id FROM auth.users ON CONFLICT (id) DO NOTHING;
 
 ### 6. RLS
 
-当前 `letters` 表使用一条「登录后可读写」策略（ALL / public），即任何已登录用户可读写全部信件，房间隔离仅由前端查询条件保证，适合两人自用。若需更严格隔离，应补充基于 `room_code` 与 `sender_id` 的策略。`profiles` 表则允许所有登录用户读取用户名，仅本人可创建/修改自己的资料行。
+当前 `letters` 表使用一条「登录后可读写」策略（ALL / public），即任何已登录用户可读写全部信件，房间隔离仅由前端查询条件保证，适合两人自用。若需更严格隔离，应补充基于 `room_code` 与 `sender_id` 的策略。`profiles` 表则允许所有登录用户读取公开资料（用户名、头像、城市），仅本人可创建/修改自己的资料行。
 
 ## 本地运行与部署
 
@@ -161,10 +171,10 @@ python -m http.server 3000
 
 ## 生活角落
 
-侧边栏底部「🧺 生活角落」，两个与信件无关的生活小工具，设置保存在本设备 `localStorage`：
+侧边栏底部「🧺 生活角落」，两个与信件无关的生活小工具：
 
-- **两地天气**：「我的城市」支持点击「📍 定位」自动获取当前位置（浏览器 Geolocation + BigDataCloud 反向地理编码 `api.bigdatacloud.net`，需 HTTPS 与位置权限），也可手动输入；「TA 的城市」手动填一次。天气通过 Open-Meteo 地理编码与实况接口（`geocoding-api.open-meteo.com`、`api.open-meteo.com`，免密钥、支持 CORS）获取温度、体感、天气描述与当日最高/最低温，结果缓存 30 分钟。
-- **今天吃什么**：内置 24 项候选菜单，可自行增删或恢复默认，点击「帮我选一个」带滚动动画随机决定。
+- **两地天气**：双方各自在「我的城市」点「📍 定位」设一次（浏览器 Geolocation + BigDataCloud 反向地理编码 `api.bigdatacloud.net`，需 HTTPS 与位置权限），也可手动输入；城市写入 `profiles.city_name / city_lat / city_lon`，对方打开生活角落时自动同步显示，弹窗开着时每 20 秒自动同步一次，也可点「刷新同步」。若对方尚未定位，可先手动填一个临时城市，对方定位后会被云端值覆盖。天气通过 Open-Meteo（`geocoding-api.open-meteo.com`、`api.open-meteo.com`，免密钥、支持 CORS）获取温度、体感、天气描述与当日最高/最低温，结果缓存 30 分钟。对方识别优先取当前房间信件里的另一位发件人，找不到时退回资料表里的另一个账号。
+- **今天吃什么**：内置 24 项候选菜单，可自行增删或恢复默认，点击「帮我选一个」带滚动动画随机决定；菜单保存在本设备 `localStorage`，不跨设备同步。
 
 ## 每日一诗
 
@@ -191,3 +201,4 @@ python -m http.server 3000
 - **点击忘记密码没反应 / 没收到邮件**：`resetPasswordForEmail` 对未注册邮箱会静默成功不发送；确认邮箱已注册且已确认。
 - **发信报 `column "sender_id" does not exist`**：先在 Supabase SQL Editor 执行上面的 `sender_id` 迁移 SQL。
 - **设置用户名报 `relation "public.profiles" does not exist`**：先执行上面的 `profiles` 建表 SQL。
+- **定位城市提示「云端同步失败」**：`profiles` 表尚未加 `city_name / city_lat / city_lon` 三列，执行 README 中对应的 `ALTER TABLE` 语句即可。

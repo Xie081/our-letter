@@ -1556,6 +1556,57 @@ function lifeSaveState(state) {
   try { localStorage.setItem("life-tools-v1", JSON.stringify(state)); } catch (_) {}
 }
 
+function lifeCityFromProfile(row) {
+  if (!row || !row.city_name || typeof row.city_lat !== "number" || typeof row.city_lon !== "number") return null;
+  return { name: row.city_name, lat: row.city_lat, lon: row.city_lon };
+}
+
+// 把自己的城市写到 profiles，对方打开生活角落时即可自动同步
+async function lifeSaveMyCity(city) {
+  if (!currentUserId) return false;
+  const { error } = await client.from("profiles").update({
+    city_name: city.name,
+    city_lat: city.lat,
+    city_lon: city.lon,
+    updated_at: new Date().toISOString()
+  }).eq("id", currentUserId);
+  if (error) {
+    console.warn("城市同步失败:", error.message);
+    return false;
+  }
+  return true;
+}
+
+// 读取双方城市：优先从当前房间的发件人里找对方，找不到再退回资料表里的另一个账号
+async function lifeSyncCities() {
+  if (!currentUserId) return null;
+  let taId = null;
+  if (currentRoom) {
+    const { data: rows } = await client.from("letters")
+      .select("sender_id").eq("room_code", currentRoom)
+      .order("created_at", { ascending: false }).limit(200);
+    const others = [...new Set((rows || []).map(r => r.sender_id).filter(Boolean))]
+      .filter(id => id !== currentUserId);
+    taId = others[0] || null;
+  }
+  if (!taId) {
+    const { data: rows } = await client.from("profiles")
+      .select("id").neq("id", currentUserId).limit(5);
+    taId = rows?.[0]?.id || null;
+  }
+  const ids = taId ? [currentUserId, taId] : [currentUserId];
+  const { data, error } = await client.from("profiles")
+    .select("id, city_name, city_lat, city_lon").in("id", ids);
+  if (error) return null;
+  const byId = {};
+  (data || []).forEach(r => { byId[r.id] = r; });
+  return {
+    me: lifeCityFromProfile(byId[currentUserId]),
+    ta: taId ? lifeCityFromProfile(byId[taId]) : null,
+    taId
+  };
+}
+
 async function lifeGeocode(name) {
   const url = "https://geocoding-api.open-meteo.com/v1/search?name=" + encodeURIComponent(name)
     + "&count=1&language=zh&format=json";
@@ -1621,6 +1672,9 @@ function lifeLocate() {
 function showLifeDialog() {
   if (document.querySelector(".life-overlay")) return;
   const state = lifeLoadState();
+  let taFromCloud = false;
+  let syncTimer = null;
+  const cleanup = () => { if (syncTimer) { clearInterval(syncTimer); syncTimer = null; } };
 
   const overlay = document.createElement("div");
   overlay.className = "profile-overlay life-overlay";
@@ -1633,7 +1687,7 @@ function showLifeDialog() {
       <button type="button" class="life-tab" data-tab="food">🍜 今天吃什么</button>
     </div>
     <div class="life-panel" id="life-panel-weather">
-      <p class="life-hint">「我的城市」可一键定位，对方的城市手动填一次即可。设置保存在本设备。</p>
+      <p class="life-hint">双方各自点「📍 定位」设一次，城市会自动同步到对方那边；打开时自动更新。</p>
       <div class="life-weather-grid" id="life-weather-grid"></div>
       <div class="life-refresh-row">
         <button type="button" class="fortune-redraw" id="life-weather-refresh">刷新天气</button>
@@ -1655,8 +1709,8 @@ function showLifeDialog() {
       </div>
     </div>
   `;
-  box.querySelector(".life-close").addEventListener("click", () => overlay.remove());
-  overlay.addEventListener("click", (e) => { if (e.target === overlay) overlay.remove(); });
+  box.querySelector(".life-close").addEventListener("click", () => { cleanup(); overlay.remove(); });
+  overlay.addEventListener("click", (e) => { if (e.target === overlay) { cleanup(); overlay.remove(); } });
 
   box.querySelectorAll(".life-tab").forEach(tab => {
     tab.addEventListener("click", () => {
@@ -1691,8 +1745,9 @@ function showLifeDialog() {
             const city = await lifeLocate();
             state.cities.me = city;
             lifeSaveState(state);
+            const synced = await lifeSaveMyCity(city);
             edit.textContent = "更换";
-            showToast("已定位到 " + city.name, "success");
+            showToast("已定位到 " + city.name + (synced ? "，已同步给 TA" : "（云端同步失败，暂仅本设备可见）"), synced ? "success" : "error");
             await renderOne("me", body);
           } catch (err) {
             showToast(err.message || "定位失败", "error");
@@ -1706,15 +1761,26 @@ function showLifeDialog() {
       const edit = document.createElement("button");
       edit.type = "button";
       edit.className = "life-edit";
-      edit.textContent = state.cities[key] ? "更换" : "设置";
+      edit.textContent = key === "ta" && taFromCloud
+        ? "刷新同步"
+        : (state.cities[key] ? "更换" : "设置");
       actions.appendChild(edit);
       head.append(title, actions);
       const body = document.createElement("div");
       body.className = "life-card-body";
-      body.textContent = state.cities[key] ? "读取中…" : (key === "me" ? "点「📍 定位」或手动设置" : "还没有填写城市");
+      body.textContent = state.cities[key] ? "读取中…"
+        : (key === "me" ? "点「📍 定位」或手动设置" : "等 TA 定位后自动同步，也可手动填");
       card.append(head, body);
 
       edit.addEventListener("click", async () => {
+        if (key === "ta" && taFromCloud) {
+          edit.disabled = true;
+          edit.textContent = "同步中…";
+          await syncCloud(false);
+          edit.disabled = false;
+          edit.textContent = "刷新同步";
+          return;
+        }
         const input = document.createElement("input");
         input.type = "text";
         input.placeholder = "输入城市名，如 北京";
@@ -1737,9 +1803,11 @@ function showLifeDialog() {
             const city = await lifeGeocode(name);
             if (!city) return showToast("没找到这座城市，换个写法试试", "error");
             state.cities[key] = city;
+            const synced = key === "me" ? await lifeSaveMyCity(city) : true;
             lifeSaveState(state);
             edit.textContent = "更换";
             await renderOne(key, body);
+            if (key === "me") showToast(synced ? "已保存并同步给 TA" : "已保存本设备，但云端同步失败", synced ? "success" : "error");
           } catch (_) {
             showToast("城市查询失败，请稍后重试", "error");
           } finally {
@@ -1758,7 +1826,7 @@ function showLifeDialog() {
 
   const renderOne = async (key, body) => {
     const city = state.cities[key];
-    if (!city) { body.textContent = key === "me" ? "点「📍 定位」或手动设置" : "还没有填写城市"; return; }
+    if (!city) { body.textContent = key === "me" ? "点「📍 定位」或手动设置" : "等 TA 定位后自动同步，也可手动填"; return; }
     try {
       const w = await lifeGetWeather(city);
       if (!body.isConnected) return;
@@ -1784,18 +1852,50 @@ function showLifeDialog() {
     }
   };
 
-  box.querySelector("#life-weather-refresh").addEventListener("click", (e) => {
+  box.querySelector("#life-weather-refresh").addEventListener("click", async (e) => {
     const btn = e.currentTarget;
     btn.disabled = true;
     btn.textContent = "刷新中…";
-    const cards = grid.querySelectorAll(".life-weather-card");
-    const bodies = [cards[0]?.querySelector(".life-card-body"), cards[1]?.querySelector(".life-card-body")];
-    Promise.all([renderOne("me", bodies[0]), renderOne("ta", bodies[1])]).finally(() => {
+    try {
+      await syncCloud(false);
+      const cards = grid.querySelectorAll(".life-weather-card");
+      const bodies = [cards[0]?.querySelector(".life-card-body"), cards[1]?.querySelector(".life-card-body")];
+      await Promise.all([renderOne("me", bodies[0]), renderOne("ta", bodies[1])]);
+    } finally {
       btn.disabled = false;
       btn.textContent = "刷新天气";
-    });
+    }
   });
   renderWeatherCards();
+
+  // 打开即从云端同步双方城市；弹窗开着时定期同步对方的最新定位
+  const syncCloud = async (silent = true) => {
+    try {
+      const cloud = await lifeSyncCities();
+      if (!cloud || !overlay.isConnected) return;
+      let changed = false;
+      if (cloud.me && JSON.stringify(cloud.me) !== JSON.stringify(state.cities.me)) {
+        state.cities.me = cloud.me;
+        changed = true;
+      }
+      if (cloud.ta && JSON.stringify(cloud.ta) !== JSON.stringify(state.cities.ta)) {
+        state.cities.ta = cloud.ta;
+        taFromCloud = true;
+        changed = true;
+      }
+      if (changed) {
+        lifeSaveState(state);
+        renderWeatherCards();
+      }
+    } catch (_) {
+      if (!silent) showToast("云端城市同步失败，暂用本设备设置", "error");
+    }
+  };
+  syncCloud(true);
+  syncTimer = setInterval(() => {
+    if (!overlay.isConnected) return cleanup();
+    syncCloud(true);
+  }, 20000);
 
   // 今天吃什么
   const chipsEl = box.querySelector("#life-food-chips");
