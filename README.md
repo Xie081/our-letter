@@ -147,6 +147,67 @@ SELECT id FROM auth.users ON CONFLICT (id) DO NOTHING;
 
 当前 `letters` 表使用一条「登录后可读写」策略（ALL / public），即任何已登录用户可读写全部信件，房间隔离仅由前端查询条件保证，适合两人自用。若需更严格隔离，应补充基于 `room_code` 与 `sender_id` 的策略。`profiles` 表则允许所有登录用户读取公开资料（用户名、头像、城市），仅本人可创建/修改自己的资料行。
 
+### 7. 数据库表 `public.garden`（共同小盆栽，需执行）
+
+```sql
+CREATE TABLE IF NOT EXISTS public.garden (
+  room_code text PRIMARY KEY,
+  plant_type text NOT NULL DEFAULT 'pothos',
+  planted_at timestamptz NOT NULL DEFAULT now(),
+  water_log jsonb NOT NULL DEFAULT '[]'::jsonb,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+ALTER TABLE public.garden ENABLE ROW LEVEL SECURITY;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND tablename = 'garden' AND policyname = 'garden_read') THEN
+    CREATE POLICY "garden_read" ON public.garden FOR SELECT TO authenticated USING (true);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND tablename = 'garden' AND policyname = 'garden_write') THEN
+    CREATE POLICY "garden_write" ON public.garden FOR ALL TO authenticated USING (true) WITH CHECK (true);
+  END IF;
+END $$;
+```
+
+### 8. 数据库表 `public.notes`（随手记，需执行）
+
+```sql
+CREATE TABLE IF NOT EXISTS public.notes (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  room_code text NOT NULL,
+  user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  content text NOT NULL,
+  is_shared boolean NOT NULL DEFAULT false,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS notes_room_idx ON public.notes(room_code);
+ALTER TABLE public.notes ENABLE ROW LEVEL SECURITY;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND tablename = 'notes' AND policyname = 'notes_read') THEN
+    CREATE POLICY "notes_read" ON public.notes FOR SELECT TO authenticated
+      USING (user_id = auth.uid() OR is_shared = true);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND tablename = 'notes' AND policyname = 'notes_insert') THEN
+    CREATE POLICY "notes_insert" ON public.notes FOR INSERT TO authenticated
+      WITH CHECK (user_id = auth.uid());
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND tablename = 'notes' AND policyname = 'notes_update') THEN
+    CREATE POLICY "notes_update" ON public.notes FOR UPDATE TO authenticated
+      USING (user_id = auth.uid()) WITH CHECK (user_id = auth.uid());
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND tablename = 'notes' AND policyname = 'notes_delete') THEN
+    CREATE POLICY "notes_delete" ON public.notes FOR DELETE TO authenticated
+      USING (user_id = auth.uid());
+  END IF;
+END $$;
+```
+
 ## 本地运行与部署
 
 由于使用 ES 模块外的普通脚本，可用任意静态服务器打开（不要直接双击 `file://`，否则 `location.origin` 为 `null`，邮件重置链接无法工作）：
@@ -189,6 +250,12 @@ python -m http.server 3000
 - 「全部年份」下，信件按年份插入分隔标题；选中某一年时只显示该年信件（以本机时区的 1 月 1 日 0:00 到下一年 1 月 1 日 0:00 为界）
 - 切换年份会重置到第 1 页；分页仍在当前筛选条件下生效
 - 图片滚动优化：新上传的信件图片会在前端压缩（最长边 1600px、JPEG 0.85）；列表与弹窗的缩略图通过 Canvas 生成 144px 小图并缓存在内存，滚动接近时才加载（`IntersectionObserver`），点开大图仍用原图；离屏卡片使用 `content-visibility: auto` 跳过绘制。历史已上传的大图首次查看仍需下载一次原图，之后会复用缩略图缓存
+
+## 一起玩的小角落
+
+- **年度信笺回顾**：首页「📖 年度信笺回顾」、信件页年份条右侧、侧边栏均可打开，按本机时区统计任意年份的未删除信件（总封数、我寄出 / TA 寄来、写信天数、同日互信、12 个月柱状图、最忙月份、最长一封信与摘录、首末封日期），支持切换上一年 / 下一年。基于现有 `letters` 表，无需新表。
+- **🌱 小盆栽**：首页或侧边栏可挑一盆一起养（小绿萝、仙人掌、四叶草、向日葵、小樱花），每人每天可浇一次水，按累计浇水天数从发芽长到开花；状态保存在 `public.garden`，按房间共享。未执行建表 SQL 时自动退回本设备保存。
+- **📝 随手记**：像小日记一样随手记一笔，默认「🔒 只给自己看」，也可单条切换「💌 也给 TA 看」，对方只能看到你共享出去的记录；随时可改可见性或删除。保存在 `public.notes`，未执行建表 SQL 时退回本设备保存。
 
 ## 生活角落
 

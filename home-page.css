@@ -21,7 +21,8 @@
 .home-write-card,
 .home-entry-card,
 .home-daily-card,
-.home-weather-bar {
+.home-weather-bar,
+.home-review-bar {
   display: flex;
   text-decoration: none;
   color: var(--text-primary);
@@ -34,7 +35,8 @@
 .home-write-card:hover,
 .home-entry-card:hover,
 .home-daily-card:hover,
-.home-weather-bar:hover {
+.home-weather-bar:hover,
+.home-review-bar:hover {
   transform: translateY(-2px);
   border-color: var(--text-secondary);
 }
@@ -134,12 +136,41 @@
   cursor: pointer;
 }
 
+.home-corner-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.home-corner-grid .home-entry-card {
+  margin: 0;
+  padding: 16px;
+  font-family: inherit;
+  font-size: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
 .home-foot {
   padding-top: 14px;
   border-top: 1px solid var(--border-light);
   font-size: 13px;
   line-height: 1.8;
   color: var(--text-secondary);
+}
+
+.home-review-bar {
+  width: 100%;
+  margin: 10px 0 0;
+  padding: 10px 16px;
+  border-radius: 12px;
+  background: var(--bg-surface);
+  box-shadow: none;
+  font-family: inherit;
+  font-size: 14px;
+  text-align: center;
+  cursor: pointer;
 }
 
 @media (max-width: 480px) {

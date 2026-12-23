@@ -597,6 +597,9 @@ function initSidebar() {
       <button type="button" class="sidebar-theme" id="sidebar-fortune">
         <span>🎋 今日小签</span><span class="fortune-dot" id="fortune-dot"></span>
       </button>
+      <button type="button" class="sidebar-theme" id="sidebar-garden"><span>🌱 小盆栽</span></button>
+      <button type="button" class="sidebar-theme" id="sidebar-notes"><span>📝 随手记</span></button>
+      <button type="button" class="sidebar-theme" id="sidebar-review"><span>📖 年度回顾</span></button>
       <button type="button" class="sidebar-theme" id="sidebar-theme">🌙 暗黑模式</button>
     </div>
   `;
@@ -642,6 +645,18 @@ function initSidebar() {
   sidebar.querySelector("#sidebar-fortune").addEventListener("click", () => {
     closeSidebar();
     showFortuneDialog();
+  });
+  sidebar.querySelector("#sidebar-garden").addEventListener("click", () => {
+    closeSidebar();
+    showGardenDialog();
+  });
+  sidebar.querySelector("#sidebar-notes").addEventListener("click", () => {
+    closeSidebar();
+    showNotesDialog();
+  });
+  sidebar.querySelector("#sidebar-review").addEventListener("click", () => {
+    closeSidebar();
+    showYearReviewDialog(selectedYear === "all" ? undefined : selectedYear);
   });
   sidebar.querySelector("#sidebar-theme").addEventListener("click", () => {
     document.getElementById("darkToggle")?.click();
@@ -2081,6 +2096,10 @@ async function loadHome() {
   const home = document.getElementById("home-section");
   if (!home) return;
 
+  document.getElementById("home-garden")?.addEventListener("click", showGardenDialog);
+  document.getElementById("home-notes")?.addEventListener("click", showNotesDialog);
+  document.getElementById("home-review")?.addEventListener("click", () => showYearReviewDialog());
+
   const day = getDayPoem();
   const greetingEl = document.getElementById("home-greeting");
   const dateEl = document.getElementById("home-date");
@@ -2177,6 +2196,21 @@ async function loadHome() {
     if (lettersSub) lettersSub.textContent = "慢慢翻一翻";
     if (recycleSub) recycleSub.textContent = "收着一些旧信";
   }
+
+  gardenLoad().then(({ state }) => {
+    if (!home.isConnected) return;
+    const sub = document.getElementById("home-garden-sub");
+    if (!sub) return;
+    if (!state) { sub.textContent = "一起养一盆吧"; return; }
+    const plant = gardenPlantInfo(state.plant_type);
+    sub.textContent = `${plant.icon} ${plant.name} · ${gardenStats(state).status}`;
+  }).catch(() => {});
+
+  notesLoad().then(({ rows }) => {
+    if (!home.isConnected) return;
+    const sub = document.getElementById("home-notes-sub");
+    if (sub) sub.textContent = rows.length ? `已记下 ${rows.length} 笔` : "只给自己看的小日记";
+  }).catch(() => {});
 }
 
 // 显示重置密码界面：隐藏登录/注册相关元素，只留新密码输入
@@ -2543,6 +2577,8 @@ async function loadLetters() {
   if (!user) return showToast("登录已过期，请重新登录", "error");
 
   loadYearFilter();
+  const reviewBtn = document.getElementById("year-review-btn");
+  if (reviewBtn) reviewBtn.onclick = () => showYearReviewDialog(selectedYear === "all" ? undefined : selectedYear);
 
   let query = client.from("letters")
     .select("*", { count: "exact" })
@@ -3104,3 +3140,541 @@ async function hardDelete(id) {
   loadRecycle();
   return true;
 }
+
+// ======================
+// 年度信笺回顾
+// ======================
+function letterPlainText(content) {
+  return (content || "").replace(/!\[img]\(.*?\)/g, "").replace(/\s+/g, " ").trim();
+}
+
+async function showYearReviewDialog(year) {
+  const targetYear = Number(year) || new Date().getFullYear();
+  document.querySelector(".review-overlay")?.remove();
+
+  const overlay = document.createElement("div");
+  overlay.className = "profile-overlay review-overlay";
+  const box = document.createElement("div");
+  box.className = "profile-box review-box";
+  box.innerHTML = `
+    <button type="button" class="profile-close review-close" aria-label="关闭">×</button>
+    <div class="review-head">
+      <button type="button" class="review-year-btn" id="review-prev">‹ 上一年</button>
+      <div class="review-head-title">
+        <span class="review-kicker">年度信笺回顾</span>
+        <h3 id="review-title">我们的 ${targetYear}</h3>
+      </div>
+      <button type="button" class="review-year-btn" id="review-next">下一年 ›</button>
+    </div>
+    <div class="review-body" id="review-body"><p class="review-loading">正在翻这一年的信…</p></div>
+  `;
+  overlay.appendChild(box);
+  document.body.appendChild(overlay);
+
+  const close = () => overlay.remove();
+  box.querySelector(".review-close").addEventListener("click", close);
+  overlay.addEventListener("click", (e) => { if (e.target === overlay) close(); });
+  box.querySelector("#review-prev").addEventListener("click", () => {
+    close(); showYearReviewDialog(targetYear - 1);
+  });
+  box.querySelector("#review-next").addEventListener("click", () => {
+    close(); showYearReviewDialog(targetYear + 1);
+  });
+
+  const body = box.querySelector("#review-body");
+  try {
+    const { data, error } = await client.from("letters")
+      .select("id, content, created_at, sender_id, sender")
+      .eq("room_code", currentRoom)
+      .eq("is_deleted", false)
+      .gte("created_at", new Date(targetYear, 0, 1).toISOString())
+      .lt("created_at", new Date(targetYear + 1, 0, 1).toISOString())
+      .order("created_at", { ascending: true });
+    if (error) throw error;
+    if (!overlay.isConnected) return;
+
+    const rows = data || [];
+    if (!rows.length) {
+      body.innerHTML = `<div class="review-empty">📭<p>${targetYear} 年还没有留下信</p><span>点「上一年」翻翻别的年份</span></div>`;
+      return;
+    }
+
+    const isMine = r => r.sender_id ? r.sender_id === currentUserId : r.sender === (currentProfile?.email || "");
+    const dates = rows.map(r => {
+      const d = r.created_at ? new Date(r.created_at) : null;
+      return d && !isNaN(d.getTime()) ? d : null;
+    });
+    const dayKeys = dates.map(d => d
+      ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
+      : "");
+    const monthCounts = Array(12).fill(0);
+    const myDays = new Set(), taDays = new Set();
+    rows.forEach((r, i) => {
+      const d = dates[i];
+      if (!d) return;
+      monthCounts[d.getMonth()]++;
+      (isMine(r) ? myDays : taDays).add(dayKeys[i]);
+    });
+    const bothDays = [...myDays].filter(k => taDays.has(k)).length;
+    const mineCount = rows.filter(isMine).length;
+    const longest = rows.reduce((best, r) => {
+      const len = letterPlainText(r.content).length;
+      return !best || len > best.len ? { len, letter: r } : best;
+    }, null);
+    const maxMonth = Math.max(...monthCounts);
+    const busiestMonths = monthCounts.map((c, i) => c === maxMonth ? i + 1 : null).filter(Boolean);
+    const validDates = dates.filter(Boolean);
+    const firstDate = validDates[0], lastDate = validDates[validDates.length - 1];
+    const fmt = d => `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, "0")}.${String(d.getDate()).padStart(2, "0")}`;
+    const excerpt = letterPlainText(longest.letter.content).slice(0, 80);
+
+    const bars = monthCounts.map((c, i) => `
+      <div class="review-bar-col" title="${i + 1} 月 · ${c} 封">
+        <div class="review-bar-track"><div class="review-bar" style="height:${maxMonth ? Math.max(6, Math.round(c / maxMonth * 100)) : 0}%"></div></div>
+        <span>${i + 1}</span>
+      </div>`).join("");
+
+    body.innerHTML = `
+      <div class="review-stats">
+        <div class="review-stat"><strong>${rows.length}</strong><span>一共写了</span></div>
+        <div class="review-stat"><strong>${mineCount}</strong><span>我寄出</span></div>
+        <div class="review-stat"><strong>${rows.length - mineCount}</strong><span>TA 寄来</span></div>
+        <div class="review-stat"><strong>${new Set(dayKeys.filter(Boolean)).size}</strong><span>写信天数</span></div>
+        <div class="review-stat"><strong>${bothDays}</strong><span>同日互信</span></div>
+      </div>
+      <div class="review-section">
+        <div class="review-section-title">这一年的月份</div>
+        <div class="review-chart">${bars}</div>
+      </div>
+      <div class="review-section review-highlights">
+        <div class="review-highlight">
+          <span class="review-highlight-label">最忙的月份</span>
+          <strong>${maxMonth ? busiestMonths.join("、") + " 月 · " + maxMonth + " 封" : "—"}</strong>
+        </div>
+        <div class="review-highlight">
+          <span class="review-highlight-label">最长的一封信</span>
+          <strong>${longest.len} 字</strong>
+          <p class="review-excerpt">${excerpt ? "「" + escapeHtml(excerpt) + (letterPlainText(longest.letter.content).length > 80 ? "…" : "") + "」" : "一封只装着图片的信"}</p>
+        </div>
+        <div class="review-highlight">
+          <span class="review-highlight-label">从第一封到最后一封</span>
+          <strong>${firstDate ? fmt(firstDate) + " — " + fmt(lastDate) : "—"}</strong>
+        </div>
+      </div>
+      <p class="review-foot">愿往后的每一年，都还有信可翻。</p>
+    `;
+  } catch (e) {
+    if (overlay.isConnected) body.innerHTML = `<p class="review-empty">读取失败：${escapeHtml(e.message || "请稍后重试")}</p>`;
+  }
+}
+
+// ======================
+// 一起养的小盆栽
+// ======================
+const PLANTS = [
+  { id: "pothos", name: "小绿萝", icon: "🌿", desc: "好养活，像慢慢长出来的日子", stages: ["🌱", "🌿", "🌳", "🌸"] },
+  { id: "cactus", name: "仙人掌", icon: "🌵", desc: "不用太勤快，也一直都在", stages: ["🌱", "🌵", "🌵", "🌸"] },
+  { id: "clover", name: "四叶草", icon: "🍀", desc: "运气会一点点攒起来", stages: ["🌱", "☘️", "🍀", "🌼"] },
+  { id: "sunflower", name: "向日葵", icon: "🌻", desc: "朝着有光的方向", stages: ["🌱", "🌿", "🌻", "🌻"] },
+  { id: "sakura", name: "小樱花", icon: "🌸", desc: "等到了季节就会开", stages: ["🌱", "🌿", "🪴", "🌸"] }
+];
+
+function gardenPlantInfo(id) {
+  return PLANTS.find(p => p.id === id) || PLANTS[0];
+}
+
+function gardenLocalKey() { return "garden_local_" + currentRoom; }
+function gardenTodayKey() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function gardenReadLocal() {
+  try {
+    const raw = localStorage.getItem(gardenLocalKey());
+    return raw ? JSON.parse(raw) : null;
+  } catch (_) { return null; }
+}
+
+function gardenWriteLocal(state) {
+  try { localStorage.setItem(gardenLocalKey(), JSON.stringify(state)); } catch (_) {}
+}
+
+async function gardenLoad() {
+  try {
+    const { data, error } = await client.from("garden")
+      .select("*").eq("room_code", currentRoom).maybeSingle();
+    if (error) throw error;
+    return { state: data || null, cloud: true };
+  } catch (_) {
+    return { state: gardenReadLocal(), cloud: false };
+  }
+}
+
+async function gardenSave(state, cloud) {
+  if (!cloud) { gardenWriteLocal(state); return false; }
+  try {
+    const { error } = await client.from("garden").upsert({
+      room_code: currentRoom,
+      plant_type: state.plant_type,
+      planted_at: state.planted_at,
+      water_log: state.water_log,
+      updated_at: new Date().toISOString()
+    });
+    if (error) throw error;
+    return true;
+  } catch (_) {
+    gardenWriteLocal(state);
+    return false;
+  }
+}
+
+function gardenStats(state) {
+  const log = Array.isArray(state?.water_log) ? state.water_log : [];
+  const waterDays = new Set(log.map(x => x.date).filter(Boolean)).size;
+  const stageIdx = waterDays >= 25 ? 3 : waterDays >= 10 ? 2 : waterDays >= 3 ? 1 : 0;
+  const nextAt = [3, 10, 25, null][stageIdx];
+  const today = gardenTodayKey();
+  const myToday = log.some(x => x.date === today && x.uid === currentUserId);
+  const taToday = log.some(x => x.date === today && x.uid !== currentUserId);
+  const mine = log.filter(x => x.uid === currentUserId).length;
+  const ta = log.length - mine;
+  let status = "今天还没浇水，来陪陪它吧";
+  if (myToday && taToday) status = "今天你们一起浇过水啦";
+  else if (myToday) status = "今天浇过水了，等 TA 也来一次";
+  else if (taToday) status = "TA 今天浇过水了，轮到你啦";
+  if (!myToday && !taToday && log.length) {
+    const last = log.map(x => x.at || x.date).filter(Boolean).sort().pop();
+    if (last) {
+      const days = Math.floor((Date.now() - new Date(last).getTime()) / 86400000);
+      if (days >= 7) status = "有点渴了，好久没浇水了";
+    }
+  }
+  return { log, waterDays, stageIdx, nextAt, myToday, taToday, mine, ta, status };
+}
+
+async function showGardenDialog() {
+  if (document.querySelector(".garden-overlay")) return;
+  let { state, cloud } = await gardenLoad();
+
+  const overlay = document.createElement("div");
+  overlay.className = "profile-overlay garden-overlay";
+  const box = document.createElement("div");
+  box.className = "profile-box garden-box";
+  box.innerHTML = `
+    <button type="button" class="profile-close garden-close" aria-label="关闭">×</button>
+    <div class="garden-head">
+      <h3>🌱 我们的小盆栽</h3>
+      <p class="garden-sub">选一盆一起养，每天来浇一次水</p>
+    </div>
+    <div class="garden-cloud-tip" id="garden-cloud-tip"></div>
+    <div id="garden-main"></div>
+  `;
+  overlay.appendChild(box);
+  document.body.appendChild(overlay);
+  const close = () => overlay.remove();
+  box.querySelector(".garden-close").addEventListener("click", close);
+  overlay.addEventListener("click", (e) => { if (e.target === overlay) close(); });
+
+  const main = box.querySelector("#garden-main");
+  const tip = box.querySelector("#garden-cloud-tip");
+
+  function render() {
+    if (!overlay.isConnected) return;
+    tip.textContent = cloud ? "" : "当前仅保存在本机；在 Supabase 执行建表 SQL 后可与 TA 同步";
+    tip.style.display = cloud ? "none" : "block";
+
+    if (!state) {
+      main.innerHTML = `
+        <div class="garden-empty">🪴<p>还没有一起种下小植物</p><span>挑一盆喜欢的吧</span></div>
+        <div class="garden-picker" id="garden-picker"></div>`;
+      bindPicker();
+      return;
+    }
+
+    const plant = gardenPlantInfo(state.plant_type);
+    const s = gardenStats(state);
+    const planted = state.planted_at ? new Date(state.planted_at) : new Date();
+    const plantedStr = `${planted.getFullYear()}.${String(planted.getMonth() + 1).padStart(2, "0")}.${String(planted.getDate()).padStart(2, "0")}`;
+    const progress = s.nextAt ? Math.min(100, Math.round(s.waterDays / s.nextAt * 100)) : 100;
+    const stageNames = ["刚发芽", "慢慢长叶", "长得很茂盛", "开花啦"];
+    const recent = s.log.slice(-5).reverse().map(x => {
+      const who = x.uid === currentUserId ? "我" : "TA";
+      const d = x.date || (x.at ? x.at.slice(0, 10) : "");
+      return `<span class="garden-log-item">${who} · ${d}</span>`;
+    }).join("");
+
+    main.innerHTML = `
+      <div class="garden-scene">
+        <div class="garden-pot">🪴</div>
+        <div class="garden-plant" id="garden-plant-icon">${plant.stages[s.stageIdx]}</div>
+      </div>
+      <div class="garden-name">${plant.name}<span>${stageNames[s.stageIdx]}</span></div>
+      <p class="garden-status">${s.status}</p>
+      <div class="garden-progress"><div class="garden-progress-fill" style="width:${progress}%"></div></div>
+      <p class="garden-progress-tip">${s.nextAt ? `再浇 ${Math.max(0, s.nextAt - s.waterDays)} 天就进入下一阶段` : "已经长成啦，继续一起照顾它"}</p>
+      <div class="garden-stats">
+        <div><strong>${s.waterDays}</strong><span>一起浇了几天</span></div>
+        <div><strong>${s.mine}</strong><span>我浇了</span></div>
+        <div><strong>${s.ta}</strong><span>TA 浇了</span></div>
+      </div>
+      <p class="garden-planted">种下于 ${plantedStr} · ${plant.desc}</p>
+      <div class="garden-actions">
+        <button type="button" class="garden-water" id="garden-water" ${s.myToday ? "disabled" : ""}>${s.myToday ? "💧 今天已浇过" : "💧 浇一次水"}</button>
+        <button type="button" class="garden-change" id="garden-change">换一盆</button>
+      </div>
+      ${recent ? `<div class="garden-logs"><span>最近浇水</span>${recent}</div>` : ""}
+      <div class="garden-picker" id="garden-picker" style="display:none;"></div>
+    `;
+    main.querySelector("#garden-water")?.addEventListener("click", async () => {
+      const fresh = await gardenLoad();
+      state = fresh.state; cloud = fresh.cloud;
+      if (!state) return render();
+      const log = Array.isArray(state.water_log) ? state.water_log.slice() : [];
+      const today = gardenTodayKey();
+      if (log.some(x => x.date === today && x.uid === currentUserId)) {
+        showToast("今天已经浇过水啦，明天再来", "error");
+        return render();
+      }
+      log.push({ uid: currentUserId, date: today, at: new Date().toISOString() });
+      const next = { ...state, water_log: log };
+      const synced = await gardenSave(next, cloud);
+      state = next; cloud = synced;
+      showToast("浇水成功 💧", "success");
+      render();
+    });
+    main.querySelector("#garden-change")?.addEventListener("click", () => {
+      const picker = main.querySelector("#garden-picker");
+      picker.style.display = picker.style.display === "none" ? "flex" : "none";
+      bindPicker();
+    });
+    bindPicker();
+  }
+
+  function bindPicker() {
+    const picker = box.querySelector("#garden-picker");
+    if (!picker) return;
+    picker.innerHTML = PLANTS.map(p => `
+      <button type="button" class="garden-choice" data-plant="${p.id}">
+        <span>${p.icon}</span><strong>${p.name}</strong>
+      </button>`).join("");
+    picker.querySelectorAll(".garden-choice").forEach(btn => {
+      btn.addEventListener("click", async () => {
+        const plant = gardenPlantInfo(btn.dataset.plant);
+        if (state && state.plant_type === plant.id) return;
+        if (state) {
+          const ok = await showConfirm(`换种「${plant.name}」？换盆后浇水记录会重新开始。`);
+          if (!ok) return;
+        }
+        const next = {
+          room_code: currentRoom,
+          plant_type: plant.id,
+          planted_at: new Date().toISOString(),
+          water_log: []
+        };
+        const synced = await gardenSave(next, cloud);
+        state = next; cloud = synced;
+        showToast(`种下了 ${plant.name} ${plant.icon}`, "success");
+        render();
+      });
+    });
+  }
+
+  render();
+}
+
+// ======================
+// 随手记（小日记，可隐藏不给对方看）
+// ======================
+function notesLocalKey() { return `notes_local_${currentRoom}_${currentUserId}`; }
+
+function notesReadLocal() {
+  try {
+    const raw = localStorage.getItem(notesLocalKey());
+    const arr = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr) ? arr : [];
+  } catch (_) { return []; }
+}
+
+function notesWriteLocal(rows) {
+  try { localStorage.setItem(notesLocalKey(), JSON.stringify(rows)); } catch (_) {}
+}
+
+async function notesLoad() {
+  try {
+    const { data, error } = await client.from("notes")
+      .select("id, user_id, content, is_shared, created_at")
+      .eq("room_code", currentRoom)
+      .or(`user_id.eq.${currentUserId},is_shared.eq.true`)
+      .order("created_at", { ascending: false });
+    if (error) throw error;
+    return { rows: data || [], cloud: true };
+  } catch (_) {
+    return { rows: notesReadLocal(), cloud: false };
+  }
+}
+
+async function notesAdd(content, isShared, cloud) {
+  const row = {
+    id: (window.crypto?.randomUUID ? crypto.randomUUID() : "n-" + Date.now()),
+    room_code: currentRoom,
+    user_id: currentUserId,
+    content,
+    is_shared: isShared,
+    created_at: new Date().toISOString()
+  };
+  if (!cloud) { notesWriteLocal([row, ...notesReadLocal()]); return false; }
+  try {
+    const { error } = await client.from("notes").insert({
+      room_code: currentRoom, user_id: currentUserId, content, is_shared: isShared
+    });
+    if (error) throw error;
+    return true;
+  } catch (_) {
+    notesWriteLocal([row, ...notesReadLocal()]);
+    return false;
+  }
+}
+
+async function notesSetShared(id, isShared, cloud) {
+  if (!cloud) {
+    notesWriteLocal(notesReadLocal().map(r => r.id === id ? { ...r, is_shared: isShared } : r));
+    return false;
+  }
+  try {
+    const { error } = await client.from("notes").update({ is_shared: isShared }).eq("id", id).eq("user_id", currentUserId);
+    if (error) throw error;
+    return true;
+  } catch (_) {
+    notesWriteLocal(notesReadLocal().map(r => r.id === id ? { ...r, is_shared: isShared } : r));
+    return false;
+  }
+}
+
+async function notesDelete(id, cloud) {
+  if (!cloud) {
+    notesWriteLocal(notesReadLocal().filter(r => r.id !== id));
+    return false;
+  }
+  try {
+    const { error } = await client.from("notes").delete().eq("id", id).eq("user_id", currentUserId);
+    if (error) throw error;
+    return true;
+  } catch (_) {
+    notesWriteLocal(notesReadLocal().filter(r => r.id !== id));
+    return false;
+  }
+}
+
+function noteTimeLabel(iso) {
+  const d = iso ? new Date(iso) : new Date();
+  if (isNaN(d.getTime())) return "";
+  const now = new Date();
+  const sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+  const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  return sameDay ? `今天 ${hm}` : `${d.getMonth() + 1} 月 ${d.getDate()} 日 ${hm}`;
+}
+
+async function showNotesDialog() {
+  if (document.querySelector(".notes-overlay")) return;
+  let { rows, cloud } = await notesLoad();
+  let shareDraft = false;
+
+  const overlay = document.createElement("div");
+  overlay.className = "profile-overlay notes-overlay";
+  const box = document.createElement("div");
+  box.className = "profile-box notes-box";
+  box.innerHTML = `
+    <button type="button" class="profile-close notes-close" aria-label="关闭">×</button>
+    <div class="notes-head">
+      <h3>📝 随手记</h3>
+      <p class="notes-sub">想到什么就记一笔，不想给 TA 看就留给自己</p>
+    </div>
+    <div class="notes-cloud-tip" id="notes-cloud-tip"></div>
+    <div class="notes-compose">
+      <textarea id="notes-input" placeholder="今天的一句话、一件小事、一点心情…" maxlength="1000"></textarea>
+      <div class="notes-compose-foot">
+        <button type="button" class="notes-share-toggle" id="notes-share-toggle">🔒 只给自己看</button>
+        <button type="button" class="notes-add" id="notes-add">记下来</button>
+      </div>
+    </div>
+    <div class="notes-list" id="notes-list"></div>
+  `;
+  overlay.appendChild(box);
+  document.body.appendChild(overlay);
+  const close = () => overlay.remove();
+  box.querySelector(".notes-close").addEventListener("click", close);
+  overlay.addEventListener("click", (e) => { if (e.target === overlay) close(); });
+
+  const input = box.querySelector("#notes-input");
+  const shareBtn = box.querySelector("#notes-share-toggle");
+  const list = box.querySelector("#notes-list");
+  const tip = box.querySelector("#notes-cloud-tip");
+
+  shareBtn.addEventListener("click", () => {
+    shareDraft = !shareDraft;
+    shareBtn.textContent = shareDraft ? "💌 也给 TA 看" : "🔒 只给自己看";
+    shareBtn.classList.toggle("is-shared", shareDraft);
+  });
+
+  function render() {
+    if (!overlay.isConnected) return;
+    tip.textContent = cloud ? "" : "当前仅保存在本机；在 Supabase 执行建表 SQL 后可与 TA 同步";
+    tip.style.display = cloud ? "none" : "block";
+    if (!rows.length) {
+      list.innerHTML = `<div class="notes-empty">还没有随手记，写下第一句吧</div>`;
+      return;
+    }
+    list.innerHTML = rows.map(r => {
+      const mine = r.user_id === currentUserId;
+      return `
+        <div class="note-item ${mine ? "note-mine" : "note-ta"}">
+          <div class="note-meta">
+            <span>${mine ? "我" : "TA"} · ${noteTimeLabel(r.created_at)}</span>
+            <span class="note-visibility ${r.is_shared ? "is-shared" : ""}">${r.is_shared ? "💌 也给 TA 看" : "🔒 只给自己看"}</span>
+          </div>
+          <div class="note-content">${escapeHtml(r.content)}</div>
+          ${mine ? `<div class="note-actions">
+            <button type="button" class="note-toggle" data-id="${escapeHtml(r.id)}">${r.is_shared ? "改为隐藏" : "分享给 TA"}</button>
+            <button type="button" class="note-del" data-id="${escapeHtml(r.id)}">删除</button>
+          </div>` : ""}
+        </div>`;
+    }).join("");
+
+    list.querySelectorAll(".note-toggle").forEach(btn => {
+      btn.addEventListener("click", async () => {
+        const row = rows.find(r => r.id === btn.dataset.id);
+        if (!row) return;
+        const next = !row.is_shared;
+        cloud = await notesSetShared(row.id, next, cloud);
+        rows = rows.map(r => r.id === row.id ? { ...r, is_shared: next } : r);
+        render();
+      });
+    });
+    list.querySelectorAll(".note-del").forEach(btn => {
+      btn.addEventListener("click", async () => {
+        const ok = await showConfirm("删掉这条随手记？");
+        if (!ok) return;
+        cloud = await notesDelete(btn.dataset.id, cloud);
+        rows = rows.filter(r => r.id !== btn.dataset.id);
+        render();
+      });
+    });
+  }
+
+  box.querySelector("#notes-add").addEventListener("click", async () => {
+    const text = input.value.trim();
+    if (!text) return showToast("先写点什么吧", "error");
+    cloud = await notesAdd(text, shareDraft, cloud);
+    const fresh = await notesLoad();
+    rows = fresh.rows;
+    input.value = "";
+    render();
+    input.focus();
+  });
+
+  render();
+}
+
+
+
