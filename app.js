@@ -3743,20 +3743,56 @@ async function showGardenDialog() {
 }
 
 // ======================
-// 随手记 · 卡片手账（仿《排版小动物》）
+// 随手记 · 心情卡片手账
 // ======================
 const NOTE_STYLES = [
-  { id: "tsuki", animal: "🐰", name: "月亮兔", en: "A little note", tag: "日系文艺", box: "月亮兔的箱子" },
-  { id: "louis", animal: "🦊", name: "小狐狸", en: "POSTCARD", tag: "复古明信片", box: "小狐狸的箱子" },
-  { id: "miles", animal: "🐻", name: "小熊", en: "SPRING", tag: "清新春日", box: "小熊的箱子" },
-  { id: "momo", animal: "🐱", name: "小橘猫", en: "Dear diary", tag: "暖橘手账", box: "小橘猫的箱子" },
-  { id: "owl", animal: "🦉", name: "猫头鹰", en: "Good night", tag: "深夜信笺", box: "猫头鹰的箱子" },
-  { id: "whale", animal: "🐳", name: "小鲸鱼", en: "Rainy day", tag: "雨天手记", box: "小鲸鱼的箱子" }
+  { id: "zao",  mood: "躁", name: "躁动", en: "RESTLESS", tag: "有点烦躁", box: "躁的箱子", color: "#9b3fd0" },
+  { id: "qing", mood: "轻", name: "轻盈", en: "LIGHT",    tag: "轻轻松松", box: "轻的箱子", color: "#ea4fa5" },
+  { id: "tong", mood: "痛", name: "疼痛", en: "ACHING",   tag: "有点难过", box: "痛的箱子", color: "#4c6de8" },
+  { id: "ran",  mood: "燃", name: "燃起", en: "BURNING",  tag: "热血上头", box: "燃的箱子", color: "#f5211c" },
+  { id: "kong", mood: "空", name: "放空", en: "EMPTY",    tag: "放空一下", box: "空的箱子", color: "#00a870" },
+  { id: "mo",   mood: "漠", name: "漠然", en: "NUMB",     tag: "淡淡的",   box: "漠的箱子", color: "#1b9cb8" },
+  { id: "nuan", mood: "暖", name: "温暖", en: "WARM",     tag: "暖暖的",   box: "暖的箱子", color: "#ff4d00" }
 ];
+const NOTE_LEGACY_STYLE = { tsuki: "kong", louis: "nuan", miles: "qing", momo: "nuan", owl: "mo", whale: "tong" };
+const MOOD_MONSTERS = {
+  zao: {
+    body: "M50 12 C58 12 62 20 66 20 C74 14 84 20 82 30 C92 32 94 44 86 50 C94 58 90 70 80 70 C80 82 68 86 62 78 L42 96 C36 100 34 88 36 78 C24 82 14 74 18 64 C8 58 10 44 20 42 C16 30 26 20 36 24 C40 14 46 12 50 12 Z",
+    eyes: `<rect x="38" y="46" width="7" height="13" rx="3.5" fill="#9ee0cc"/><rect x="56" y="46" width="7" height="13" rx="3.5" fill="#9ee0cc"/>`
+  },
+  qing: {
+    body: "M12 88 C8 60 10 24 24 20 C38 16 48 40 52 50 C56 32 68 16 80 20 C94 24 94 60 90 88 C88 96 76 96 74 86 L72 58 C66 66 60 76 56 88 C52 96 40 96 36 86 L32 58 C26 66 20 76 18 88 C16 96 12 94 12 88 Z",
+    eyes: `<ellipse cx="42" cy="62" rx="4" ry="5.5" fill="#9ee0cc"/><ellipse cx="60" cy="62" rx="4" ry="5.5" fill="#9ee0cc"/>`
+  },
+  tong: {
+    body: "M30 20 C40 10 56 14 60 22 C72 16 86 24 84 38 C96 46 94 64 80 68 C78 84 62 90 50 84 L38 96 C32 98 30 86 28 78 C14 76 8 60 16 48 C8 36 18 22 30 20 Z",
+    eyes: `<path d="M36 42 L46 49 L36 56 Z" fill="#9ee0cc"/><path d="M66 42 L56 49 L66 56 Z" fill="#9ee0cc"/>`
+  },
+  ran: {
+    body: "M12 34 C12 20 24 12 34 22 L46 34 C50 26 58 12 68 16 C82 20 86 40 86 56 C86 76 74 86 56 86 L36 92 C28 94 25 86 24 80 C14 72 12 52 12 34 Z",
+    eyes: `<path d="M35 44 L46 51 L35 58 Z" fill="#9ee0cc"/><circle cx="64" cy="51" r="5" fill="#9ee0cc"/>`
+  },
+  kong: {
+    body: "M50 14 C22 14 8 34 8 54 C8 76 26 90 48 90 C66 90 80 80 86 68 L48 54 L88 34 C80 20 66 14 50 14 Z",
+    eyes: `<path d="M32 42 q5 10 10 0" fill="none" stroke="#9ee0cc" stroke-width="4" stroke-linecap="round"/><path d="M52 42 q5 10 10 0" fill="none" stroke="#9ee0cc" stroke-width="4" stroke-linecap="round"/>`
+  },
+  mo: {
+    body: "M18 90 C10 82 14 68 24 62 C30 58 34 46 34 34 C34 20 44 16 48 28 C52 18 64 16 64 30 C64 40 60 46 62 50 C72 42 84 44 84 54 C84 64 72 68 60 70 C50 72 42 78 34 86 C28 92 22 94 18 90 Z",
+    eyes: `<ellipse cx="48" cy="52" rx="5" ry="2.6" fill="#9ee0cc"/><ellipse cx="64" cy="56" rx="5" ry="2.6" fill="#9ee0cc"/>`
+  },
+  nuan: {
+    body: "M50 32 C36 10 8 14 10 38 C12 56 30 60 44 58 C30 64 18 74 24 86 C30 96 44 88 50 74 C56 88 70 96 76 86 C82 74 70 64 56 58 C70 60 88 56 90 38 C92 14 64 10 50 32 Z",
+    eyes: `<path d="M34 62 q5 -9 10 0" fill="none" stroke="#9ee0cc" stroke-width="4" stroke-linecap="round"/><path d="M56 62 q5 -9 10 0" fill="none" stroke="#9ee0cc" stroke-width="4" stroke-linecap="round"/>`
+  }
+};
+function moodMonsterSvg(id, color) {
+  const m = MOOD_MONSTERS[id] || MOOD_MONSTERS.zao;
+  return `<svg viewBox="0 0 100 100" aria-hidden="true"><path d="${m.body}" fill="${color}"/>${m.eyes}</svg>`;
+}
 const NOTE_BOOK_COLORS = ["#e8d8c3", "#d6e4d4", "#d8e2ef", "#f0d8d6", "#e6dff0"];
 const NOTE_BOOK_FULL = 8;
 
-function noteStyle(id) { return NOTE_STYLES.find(s => s.id === id) || NOTE_STYLES[0]; }
+function noteStyle(id) { return NOTE_STYLES.find(s => s.id === id) || NOTE_STYLES.find(s => s.id === NOTE_LEGACY_STYLE[id]) || NOTE_STYLES[4]; }
 function noteMeta(r) { return r && r.meta && typeof r.meta === "object" && !Array.isArray(r.meta) ? r.meta : {}; }
 function noteLocalDate(iso) {
   const d = iso ? new Date(iso) : new Date();
@@ -3942,8 +3978,8 @@ async function showNotesDialog() {
     search: "",
     editId: null,
     selectedId: null,
-    style: NOTE_STYLES[0].id,
-    boxName: NOTE_STYLES[0].box,
+    style: NOTE_STYLES[4].id,
+    boxName: NOTE_STYLES[4].box,
     draft: { title: "", content: "", date: noteLocalDate(), imageUrl: "", isShared: false },
     bookMonth: "",
     bookPage: 0,
@@ -3987,8 +4023,8 @@ async function showNotesDialog() {
     return `
       <div class="note-card note-card--${style.id} ${opts.large ? "note-card-large" : ""} ${opts.preview ? "note-card-preview" : ""}">
         <div class="note-card-top">
-          <span class="note-card-en">${escapeHtml(style.en)}</span>
-          <span class="note-card-animal">${style.animal}</span>
+          <span class="note-card-en">${escapeHtml(style.en)} · ${escapeHtml(style.mood)}</span>
+          <span class="note-card-animal">${moodMonsterSvg(style.id, style.color)}</span>
         </div>
         <div class="note-card-date">${escapeHtml(dateStr)}</div>
         ${title ? `<div class="note-card-title">${escapeHtml(title)}</div>` : ""}
@@ -4040,7 +4076,7 @@ async function showNotesDialog() {
     view.innerHTML = `
       <div class="notes-head">
         <h3>📝 随手记</h3>
-        <p class="notes-sub">挑一只小动物，把今天排成一张卡片</p>
+        <p class="notes-sub">选一种今天的心情，把这一刻排成卡片</p>
       </div>
       ${tipHtml()}
       <div class="notes-toolbar">
@@ -4088,7 +4124,6 @@ async function showNotesDialog() {
 
   function openCompose(row) {
     state.editId = row ? row.id : null;
-    state.view = "compose";
     if (row) {
       const m = noteMeta(row);
       state.style = noteStyle(m.style).id;
@@ -4100,12 +4135,62 @@ async function showNotesDialog() {
         imageUrl: m.image_url || "",
         isShared: !!row.is_shared
       };
+      state.view = "compose";
     } else {
-      state.style = NOTE_STYLES[0].id;
-      state.boxName = (state.box !== "all" && !NOTE_STYLES.some(s => s.box === state.box)) ? state.box : NOTE_STYLES[0].box;
       state.draft = { title: "", content: "", date: noteLocalDate(), imageUrl: "", isShared: false };
+      state.style = NOTE_STYLES[4].id;
+      state.boxName = (state.box !== "all" && !NOTE_STYLES.some(s => s.box === state.box)) ? state.box : NOTE_STYLES[4].box;
+      state.view = "mood";
     }
     render();
+  }
+
+  function renderMood() {
+    const chosen = noteStyle(state.style);
+    const dm = /^(\d{4})-(\d{2})-(\d{2})$/.exec(state.draft.date || noteLocalDate());
+    const dd = dm ? new Date(Number(dm[1]), Number(dm[2]) - 1, Number(dm[3])) : new Date();
+    const dateText = `今天是${dd.getFullYear()}年${dd.getMonth() + 1}月${dd.getDate()}日 周${"日一二三四五六"[dd.getDay()]}`;
+    view.innerHTML = `
+      <div class="mood-picker">
+        <div class="mood-top">
+          <button type="button" class="mood-back" id="mood-back" aria-label="返回">‹</button>
+          <div class="mood-date">${escapeHtml(dateText)}</div>
+          <div class="mood-title">你选择了</div>
+          <div class="mood-chosen">${escapeHtml(chosen.mood)}</div>
+        </div>
+        <div class="mood-stage">
+          ${NOTE_STYLES.map(s => `
+            <button type="button" class="mood-monster mood-monster--${s.id} ${s.id === chosen.id ? "is-selected" : ""}" data-mood="${s.id}" style="--m-color:${s.color}" aria-label="${escapeHtml(s.mood)}">
+              ${moodMonsterSvg(s.id, s.id === chosen.id ? s.color : "rgba(45,134,110,.42)")}
+            </button>`).join("")}
+          <span class="mood-deco mood-deco-1">✳</span>
+          <span class="mood-deco mood-deco-2">✳</span>
+          <span class="mood-deco mood-deco-3">✳</span>
+        </div>
+        <div class="mood-actions">
+          <button type="button" class="mood-btn mood-btn-ghost" id="mood-reshuffle">重新感受</button>
+          <button type="button" class="mood-btn mood-btn-next" id="mood-next">下一步</button>
+        </div>
+      </div>
+    `;
+    view.querySelector("#mood-back").addEventListener("click", () => { state.view = "home"; render(); });
+    view.querySelectorAll(".mood-monster[data-mood]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        state.style = noteStyle(btn.dataset.mood).id;
+        renderMood();
+      });
+    });
+    view.querySelector("#mood-reshuffle").addEventListener("click", () => {
+      const others = NOTE_STYLES.filter(s => s.id !== state.style);
+      state.style = others[Math.floor(Math.random() * others.length)].id;
+      renderMood();
+    });
+    view.querySelector("#mood-next").addEventListener("click", () => {
+      const s = noteStyle(state.style);
+      if (NOTE_STYLES.some(x => x.box === state.boxName)) state.boxName = s.box;
+      state.view = "compose";
+      render();
+    });
   }
 
   function renderCompose() {
@@ -4131,12 +4216,15 @@ async function showNotesDialog() {
           <label class="notes-label" for="notes-date">补写日期</label>
           <input type="date" id="notes-date" class="notes-date-input" value="${escapeHtml(d.date)}">
         </div>
-        <div class="notes-field-label">挑一只小动物 · 选信纸</div>
+        <div class="notes-field-label">今天的心情 · 选信纸</div>
         <div class="notes-styles">
           ${NOTE_STYLES.map(s => `
-            <button type="button" class="notes-style-chip ${state.style === s.id ? "active" : ""}" data-style="${s.id}" title="${s.tag}">
-              <span>${s.animal}</span><small>${s.name}</small>
+            <button type="button" class="notes-style-chip ${state.style === s.id ? "active" : ""}" data-style="${s.id}" style="--m-color:${s.color}" title="${s.tag}">
+              <span class="notes-style-monster">${moodMonsterSvg(s.id, s.color)}</span><small>${s.mood}</small>
             </button>`).join("")}
+        </div>
+        <div class="notes-field-row notes-mood-reopen-row">
+          <button type="button" class="notes-mini-btn" id="notes-mood-full">🎨 重新感受今天的心情</button>
         </div>
         <div class="notes-field-row">
           <label class="notes-label" for="notes-box-select">收进纸箱</label>
@@ -4159,6 +4247,7 @@ async function showNotesDialog() {
     `;
     bindCardImages(view);
     view.querySelector("#notes-back").addEventListener("click", () => { state.view = "home"; render(); });
+    view.querySelector("#notes-mood-full").addEventListener("click", () => { state.view = "mood"; render(); });
 
     const syncPreview = () => {
       const p = view.querySelector(".notes-preview");
@@ -4312,7 +4401,7 @@ async function showNotesDialog() {
       const st = noteStyle(noteMeta(r).style);
       return `<div class="notes-tl-item ${i % 2 === 0 ? "notes-tl-left" : "notes-tl-right"}">
         <div class="notes-tl-time">${escapeHtml(noteTimeHM(r.created_at))}</div>
-        <div class="notes-tl-dot" title="${escapeHtml(st.name)}">${st.animal}</div>
+        <div class="notes-tl-dot" title="${escapeHtml(st.mood)}">${moodMonsterSvg(st.id, st.color)}</div>
         <div class="notes-tl-body">
           <button type="button" class="notes-tl-card" data-id="${escapeHtml(r.id)}">${cardHtml(r, { date: day.date })}</button>
         </div>
@@ -4516,7 +4605,11 @@ async function showNotesDialog() {
 
   function render() {
     if (!overlay.isConnected) return;
-    if (state.view === "compose") renderCompose();
+    const isMood = state.view === "mood";
+    overlay.classList.toggle("mood-mode", isMood);
+    box.classList.toggle("mood-mode", isMood);
+    if (isMood) renderMood();
+    else if (state.view === "compose") renderCompose();
     else if (state.view === "detail") renderDetail();
     else if (state.view === "book") renderBook();
     else renderHome();
