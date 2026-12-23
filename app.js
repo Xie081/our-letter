@@ -249,6 +249,43 @@ async function uploadImage(file) {
   return publicUrl;
 }
 
+// 仅在设置了自定义头像时显示圆形图片，否则隐藏占位
+function renderAvatar(el, url) {
+  if (!el) return;
+  el.textContent = "";
+  el.classList.toggle("has-avatar", !!url);
+  if (url) {
+    const img = document.createElement("img");
+    img.src = url;
+    img.alt = "";
+    el.appendChild(img);
+  }
+}
+
+// 居中裁剪并压缩头像，减少上传体积
+function compressAvatar(file) {
+  return new Promise((resolve, reject) => {
+    if (!file.type.startsWith("image/")) return reject(new Error("请选择图片文件"));
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("读取图片失败"));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error("图片解析失败"));
+      img.onload = () => {
+        const size = 256;
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = size;
+        const ctx = canvas.getContext("2d");
+        const side = Math.min(img.width, img.height);
+        ctx.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, size, size);
+        canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error("图片处理失败")), "image/jpeg", 0.85);
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 // ======================
 // 信纸预览切换
 // ======================
@@ -506,7 +543,7 @@ function updateSidebar() {
   const name = currentProfile?.username || "设置用户名";
   const avatar = sidebar.querySelector("#sidebar-avatar");
   const nameEl = sidebar.querySelector("#sidebar-profile-name");
-  if (avatar) avatar.textContent = name.slice(0, 1).toUpperCase();
+  renderAvatar(avatar, currentProfile?.avatar_url);
   if (nameEl) nameEl.textContent = name;
   const themeBtn = sidebar.querySelector("#sidebar-theme");
   if (themeBtn) themeBtn.textContent = document.body.classList.contains("dark-mode") ? "☀️ 亮色模式" : "🌙 暗黑模式";
@@ -537,7 +574,7 @@ function refreshProfileEntry() {
   const btn = document.getElementById("btn-profile");
   if (!btn) return;
   const name = currentProfile?.username || "设置用户名";
-  btn.querySelector(".profile-entry-avatar").textContent = name.slice(0, 1).toUpperCase();
+  renderAvatar(btn.querySelector(".profile-entry-avatar"), currentProfile?.avatar_url);
   btn.querySelector(".profile-entry-name").textContent = name;
 }
 
@@ -574,7 +611,7 @@ function showProfileDialog(isFirstTime) {
   const syncHeader = async () => {
     const { data: { user } } = await client.auth.getUser();
     const name = currentProfile?.username;
-    avatar.textContent = (name || user?.email || "?").slice(0, 1).toUpperCase();
+    renderAvatar(avatar, currentProfile?.avatar_url);
     nameEl.textContent = name || "还没有用户名";
     emailEl.textContent = user?.email || "";
   };
@@ -633,9 +670,66 @@ function showProfileDialog(isFirstTime) {
 
   input.addEventListener("keydown", (e) => { if (e.key === "Enter") saveBtn.click(); });
 
-  // 底部操作：改邮箱 / 退出登录
+  // 头像上传（可选，未设置时不显示任何圆形占位）
+  const avatarInput = document.createElement("input");
+  avatarInput.type = "file";
+  avatarInput.accept = "image/*";
+  avatarInput.style.display = "none";
+  avatarInput.addEventListener("change", async () => {
+    const file = avatarInput.files?.[0];
+    avatarInput.value = "";
+    if (!file) return;
+    try {
+      const blob = await compressAvatar(file);
+      const { data: { user } } = await client.auth.getUser();
+      if (!user) return showToast("登录已过期，请重新登录", "error");
+      const fileName = `avatars/${user.id}-${Date.now()}.jpg`;
+      const { error: upErr } = await client.storage
+        .from("letter-images")
+        .upload(fileName, blob, { contentType: "image/jpeg", cacheControl: "3600" });
+      if (upErr) return showToast("头像上传失败：" + upErr.message, "error");
+      const { data: { publicUrl } } = client.storage.from("letter-images").getPublicUrl(fileName);
+      const { error: dbErr } = await client.from("profiles")
+        .upsert({ id: user.id, avatar_url: publicUrl, updated_at: new Date().toISOString() });
+      if (dbErr) return showToast("头像保存失败：" + dbErr.message, "error");
+      currentProfile = { ...(currentProfile || {}), id: user.id, avatar_url: publicUrl };
+      renderAvatar(avatar, publicUrl);
+      refreshProfileEntry();
+      updateSidebar();
+      syncHeader();
+      avatarBtn.textContent = "更换头像";
+      removeAvatarBtn.style.display = "block";
+      showToast("头像已更新", "success");
+    } catch (err) {
+      showToast(err.message || "头像处理失败", "error");
+    }
+  });
+
+  // 底部操作：头像 / 改邮箱 / 退出登录
   const actions = document.createElement("div");
   actions.className = "profile-actions";
+  const avatarBtn = document.createElement("button");
+  avatarBtn.className = "profile-btn-secondary";
+  avatarBtn.textContent = currentProfile?.avatar_url ? "更换头像" : "设置头像";
+  avatarBtn.addEventListener("click", () => avatarInput.click());
+  const removeAvatarBtn = document.createElement("button");
+  removeAvatarBtn.className = "profile-btn-secondary";
+  removeAvatarBtn.textContent = "移除头像";
+  removeAvatarBtn.style.display = currentProfile?.avatar_url ? "block" : "none";
+  removeAvatarBtn.addEventListener("click", async () => {
+    const { data: { user } } = await client.auth.getUser();
+    if (!user) return showToast("登录已过期，请重新登录", "error");
+    const { error } = await client.from("profiles")
+      .upsert({ id: user.id, avatar_url: null, updated_at: new Date().toISOString() });
+    if (error) return showToast("移除失败：" + error.message, "error");
+    currentProfile = { ...(currentProfile || {}), id: user.id, avatar_url: null };
+    renderAvatar(avatar, null);
+    refreshProfileEntry();
+    updateSidebar();
+    avatarBtn.textContent = "设置头像";
+    removeAvatarBtn.style.display = "none";
+    showToast("已移除头像", "success");
+  });
   const emailBtn = document.createElement("button");
   emailBtn.className = "profile-btn-secondary";
   emailBtn.textContent = "修改绑定邮箱";
@@ -650,9 +744,9 @@ function showProfileDialog(isFirstTime) {
     await client.auth.signOut();
     location.reload();
   });
-  actions.append(emailBtn, logoutBtn);
+  actions.append(avatarBtn, removeAvatarBtn, emailBtn, logoutBtn);
 
-  box.append(header, section, actions);
+  box.append(header, section, avatarInput, actions);
   overlay.appendChild(box);
   overlay.addEventListener("click", (e) => {
     if (e.target === overlay && (!isFirstTime || currentProfile?.username)) overlay.remove();

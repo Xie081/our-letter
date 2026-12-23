@@ -873,11 +873,27 @@ body.dark-mode .badge-in {
   border-radius: 50%;
   background: var(--btn-primary);
   color: var(--text-onbtn);
-  display: flex;
+  display: none;
   align-items: center;
   justify-content: center;
   font-size: 13px;
   flex: 0 0 auto;
+  overflow: hidden;
+}
+
+.profile-entry-avatar.has-avatar,
+.profile-avatar.has-avatar,
+.sidebar-avatar.has-avatar {
+  display: flex;
+}
+
+.profile-entry-avatar img,
+.profile-avatar img,
+.sidebar-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 50%;
 }
 
 .profile-entry-name {
@@ -921,11 +937,12 @@ body.dark-mode .badge-in {
   border-radius: 50%;
   background: var(--btn-primary);
   color: var(--text-onbtn);
-  display: flex;
+  display: none;
   align-items: center;
   justify-content: center;
   font-size: 22px;
   flex: 0 0 auto;
+  overflow: hidden;
 }
 
 .profile-info {
@@ -1122,11 +1139,12 @@ body.sidebar-open .sidebar-backdrop { display: block; }
   border-radius: 50%;
   background: var(--btn-primary);
   color: var(--text-onbtn);
-  display: flex;
+  display: none;
   align-items: center;
   justify-content: center;
   font-size: 13px;
   flex: 0 0 auto;
+  overflow: hidden;
 }
 
 .sidebar-profile-name {

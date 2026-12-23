@@ -79,7 +79,7 @@ CREATE INDEX IF NOT EXISTS letters_sender_id_idx ON public.letters(sender_id);
 |---|---|---|
 | `id` | uuid → `auth.users(id)` | 主键，与账号一一对应 |
 | `username` | text | 全局唯一用户名（大小写不敏感），2~20 字，显示在个人中心和信件署名 |
-| `avatar_url` | text | 预留头像地址（当前用用户名首字生成头像） |
+| `avatar_url` | text | 自定义头像地址（可选，存于 `letter-images` 桶的 `avatars/` 目录；未设置时不显示圆形占位） |
 | `updated_at` | timestamptz | 更新时间 |
 
 完整建表 SQL（含 RLS、注册自动建资料行、已有账号补齐）：
@@ -157,7 +157,7 @@ python -m http.server 3000
    - PKCE 流程 `?code=...` 由 `exchangeCodeForSession()` 处理
    - 新版模板 `?token_hash=...&type=recovery` 由 `verifyOtp()` 处理
 3. 显示新密码表单 → `auth.updateUser({ password })` 更新后退出登录
-4. 登录后右上角「个人中心」→ 设置用户名、修改绑定邮箱、退出登录；改邮箱调用 `auth.updateUser({ email })`，开启 Secure email change 时需新旧邮箱都点确认链接才生效
+4. 登录后点左上角三根横杠 → 底部个人中心 → 设置用户名、上传/更换/移除头像、修改绑定邮箱、退出登录；改邮箱调用 `auth.updateUser({ email })`，开启 Secure email change 时需新旧邮箱都点确认链接才生效
 
 ## 常见问题
 
