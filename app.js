@@ -3743,70 +3743,126 @@ async function showGardenDialog() {
 }
 
 // ======================
-// 随手记（小日记，可隐藏不给对方看）
+// 随手记 · 卡片手账（仿《排版小动物》）
 // ======================
-function notesLocalKey() { return `notes_local_${currentRoom}_${currentUserId}`; }
+const NOTE_STYLES = [
+  { id: "tsuki", animal: "🐰", name: "月亮兔", en: "A little note", tag: "日系文艺", box: "月亮兔的箱子" },
+  { id: "louis", animal: "🦊", name: "小狐狸", en: "POSTCARD", tag: "复古明信片", box: "小狐狸的箱子" },
+  { id: "miles", animal: "🐻", name: "小熊", en: "SPRING", tag: "清新春日", box: "小熊的箱子" },
+  { id: "momo", animal: "🐱", name: "小橘猫", en: "Dear diary", tag: "暖橘手账", box: "小橘猫的箱子" },
+  { id: "owl", animal: "🦉", name: "猫头鹰", en: "Good night", tag: "深夜信笺", box: "猫头鹰的箱子" },
+  { id: "whale", animal: "🐳", name: "小鲸鱼", en: "Rainy day", tag: "雨天手记", box: "小鲸鱼的箱子" }
+];
+const NOTE_BOOK_COLORS = ["#e8d8c3", "#d6e4d4", "#d8e2ef", "#f0d8d6", "#e6dff0"];
+const NOTE_BOOK_FULL = 8;
 
+function noteStyle(id) { return NOTE_STYLES.find(s => s.id === id) || NOTE_STYLES[0]; }
+function noteMeta(r) { return r && r.meta && typeof r.meta === "object" && !Array.isArray(r.meta) ? r.meta : {}; }
+function noteLocalDate(iso) {
+  const d = iso ? new Date(iso) : new Date();
+  if (isNaN(d.getTime())) return "";
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+function noteDateOf(r) { return noteMeta(r).note_date || noteLocalDate(r.created_at); }
+function noteMonthOf(r) { return noteDateOf(r).slice(0, 7); }
+function noteBoxOf(r) { return noteMeta(r).box || noteStyle(noteMeta(r).style).box; }
+function notePrettyDate(dateStr) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr || "");
+  if (!m) return dateStr || "";
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  const week = "日一二三四五六"[d.getDay()];
+  return `${Number(m[1])} 年 ${Number(m[2])} 月 ${Number(m[3])} 日 · 周${week}`;
+}
+function normalizeNoteRows(rows) {
+  return (rows || []).map(r => ({ ...r, meta: noteMeta(r) }));
+}
+
+function notesLocalKey() { return `notes_local_${currentRoom}_${currentUserId}`; }
 function notesReadLocal() {
   try {
     const raw = localStorage.getItem(notesLocalKey());
     const arr = raw ? JSON.parse(raw) : [];
-    return Array.isArray(arr) ? arr : [];
+    return normalizeNoteRows(Array.isArray(arr) ? arr : []);
   } catch (_) { return []; }
 }
-
 function notesWriteLocal(rows) {
   try { localStorage.setItem(notesLocalKey(), JSON.stringify(rows)); } catch (_) {}
 }
 
+let notesMetaOk = undefined;
+
 async function notesLoad() {
   try {
     const { data, error } = await client.from("notes")
-      .select("id, user_id, content, is_shared, created_at")
+      .select("id, user_id, content, is_shared, created_at, updated_at, meta")
       .eq("room_code", currentRoom)
       .or(`user_id.eq.${currentUserId},is_shared.eq.true`)
       .order("created_at", { ascending: false });
     if (error) throw error;
-    return { rows: data || [], cloud: true };
-  } catch (_) {
-    return { rows: notesReadLocal(), cloud: false };
+    notesMetaOk = true;
+    return { rows: normalizeNoteRows(data || []), cloud: true, metaOk: true };
+  } catch (e) {
+    const msg = e?.message || "";
+    const noColumn = e?.code === "42703" || e?.code === "PGRST204" || /meta/i.test(msg);
+    if (noColumn) {
+      try {
+        const { data, error } = await client.from("notes")
+          .select("id, user_id, content, is_shared, created_at")
+          .eq("room_code", currentRoom)
+          .or(`user_id.eq.${currentUserId},is_shared.eq.true`)
+          .order("created_at", { ascending: false });
+        if (error) throw error;
+        notesMetaOk = false;
+        return { rows: normalizeNoteRows(data || []), cloud: true, metaOk: false };
+      } catch (_) {}
+    }
+    return { rows: notesReadLocal(), cloud: false, metaOk: notesMetaOk !== false };
   }
 }
 
-async function notesAdd(content, isShared, cloud) {
+async function notesAdd(payload, cloud, metaOk) {
   const row = {
     id: (window.crypto?.randomUUID ? crypto.randomUUID() : "n-" + Date.now()),
     room_code: currentRoom,
     user_id: currentUserId,
-    content,
-    is_shared: isShared,
-    created_at: new Date().toISOString()
+    content: payload.content,
+    is_shared: !!payload.isShared,
+    created_at: new Date().toISOString(),
+    meta: payload.meta || {}
   };
-  if (!cloud) { notesWriteLocal([row, ...notesReadLocal()]); return false; }
+  if (!cloud) { notesWriteLocal([row, ...notesReadLocal()]); return { cloud: false, metaOk }; }
   try {
-    const { error } = await client.from("notes").insert({
-      room_code: currentRoom, user_id: currentUserId, content, is_shared: isShared
-    });
+    const insert = {
+      room_code: currentRoom, user_id: currentUserId,
+      content: payload.content, is_shared: !!payload.isShared
+    };
+    if (metaOk) insert.meta = row.meta;
+    const { error } = await client.from("notes").insert(insert);
     if (error) throw error;
-    return true;
+    return { cloud: true, metaOk };
   } catch (_) {
     notesWriteLocal([row, ...notesReadLocal()]);
-    return false;
+    return { cloud: false, metaOk };
   }
 }
 
-async function notesSetShared(id, isShared, cloud) {
+async function notesUpdate(id, patch, cloud, metaOk) {
   if (!cloud) {
-    notesWriteLocal(notesReadLocal().map(r => r.id === id ? { ...r, is_shared: isShared } : r));
-    return false;
+    notesWriteLocal(notesReadLocal().map(r => r.id === id ? { ...r, ...patch } : r));
+    return { cloud: false, metaOk };
   }
+  const upd = {};
+  if ("content" in patch) upd.content = patch.content;
+  if ("is_shared" in patch) upd.is_shared = patch.is_shared;
+  if (metaOk && "meta" in patch) upd.meta = patch.meta;
+  if (!Object.keys(upd).length) return { cloud: true, metaOk };
   try {
-    const { error } = await client.from("notes").update({ is_shared: isShared }).eq("id", id).eq("user_id", currentUserId);
+    const { error } = await client.from("notes").update(upd).eq("id", id).eq("user_id", currentUserId);
     if (error) throw error;
-    return true;
+    return { cloud: true, metaOk };
   } catch (_) {
-    notesWriteLocal(notesReadLocal().map(r => r.id === id ? { ...r, is_shared: isShared } : r));
-    return false;
+    notesWriteLocal(notesReadLocal().map(r => r.id === id ? { ...r, ...patch } : r));
+    return { cloud: false, metaOk };
   }
 }
 
@@ -3834,11 +3890,34 @@ function noteTimeLabel(iso) {
   return sameDay ? `今天 ${hm}` : `${d.getMonth() + 1} 月 ${d.getDate()} 日 ${hm}`;
 }
 
+function loadScriptOnce(src) {
+  return new Promise((resolve, reject) => {
+    if ([...document.scripts].some(s => s.src === src)) return resolve();
+    const s = document.createElement("script");
+    s.src = src;
+    s.onload = resolve;
+    s.onerror = reject;
+    document.head.appendChild(s);
+  });
+}
+
+async function notesExportPdfLibs() {
+  if (!window.html2canvas) {
+    await loadScriptOnce("https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js");
+  }
+  if (!window.jspdf) {
+    await loadScriptOnce("https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js");
+  }
+}
+
 async function showNotesDialog() {
   if (!currentRoom) return showToast("请先选聊天室，再记随手记", "error");
   if (document.querySelector(".notes-overlay")) return;
-  let { rows, cloud } = await notesLoad();
-  let shareDraft = false;
+  let { rows, cloud, metaOk } = await notesLoad();
+
+  const customBoxesKey = `notes_boxes_${currentRoom}_${currentUserId}`;
+  let customBoxes = [];
+  try { customBoxes = JSON.parse(localStorage.getItem(customBoxesKey) || "[]") || []; } catch (_) {}
 
   const overlay = document.createElement("div");
   overlay.className = "profile-overlay notes-overlay";
@@ -3846,92 +3925,489 @@ async function showNotesDialog() {
   box.className = "profile-box notes-box";
   box.innerHTML = `
     <button type="button" class="profile-close notes-close" aria-label="关闭">×</button>
-    <div class="notes-head">
-      <h3>📝 随手记</h3>
-      <p class="notes-sub">想到什么就记一笔，不想给 TA 看就留给自己</p>
-    </div>
-    <div class="notes-cloud-tip" id="notes-cloud-tip"></div>
-    <div class="notes-compose">
-      <textarea id="notes-input" placeholder="今天的一句话、一件小事、一点心情…" maxlength="1000"></textarea>
-      <div class="notes-compose-foot">
-        <button type="button" class="notes-share-toggle" id="notes-share-toggle">🔒 只给自己看</button>
-        <button type="button" class="notes-add" id="notes-add">记下来</button>
-      </div>
-    </div>
-    <div class="notes-list" id="notes-list"></div>
+    <div id="notes-view"></div>
   `;
   overlay.appendChild(box);
   document.body.appendChild(overlay);
-  const close = () => overlay.remove();
+
+  const view = box.querySelector("#notes-view");
+  const state = {
+    view: "home",
+    box: "all",
+    search: "",
+    editId: null,
+    selectedId: null,
+    style: NOTE_STYLES[0].id,
+    boxName: NOTE_STYLES[0].box,
+    draft: { title: "", content: "", date: noteLocalDate(), imageUrl: "", isShared: false },
+    bookMonth: "",
+    bookPage: 0,
+    bookColor: NOTE_BOOK_COLORS[0]
+  };
+
+  const close = () => {
+    document.removeEventListener("keydown", onKey);
+    overlay.remove();
+  };
+  const onKey = (e) => {
+    if (e.key !== "Escape") return;
+    if (state.view !== "home") { state.view = "home"; render(); }
+    else close();
+  };
+  document.addEventListener("keydown", onKey);
   box.querySelector(".notes-close").addEventListener("click", close);
   overlay.addEventListener("click", (e) => { if (e.target === overlay) close(); });
 
-  const input = box.querySelector("#notes-input");
-  const shareBtn = box.querySelector("#notes-share-toggle");
-  const list = box.querySelector("#notes-list");
-  const tip = box.querySelector("#notes-cloud-tip");
+  function allBoxes() {
+    const set = new Set([...NOTE_STYLES.map(s => s.box), ...customBoxes]);
+    rows.forEach(r => { const b = noteBoxOf(r); if (b) set.add(b); });
+    return [...set];
+  }
+  function bookMonths() {
+    return [...new Set(rows.map(noteMonthOf).filter(Boolean))].sort().reverse();
+  }
+  function findRow(id) { return rows.find(r => r.id === id); }
 
-  shareBtn.addEventListener("click", () => {
-    shareDraft = !shareDraft;
-    shareBtn.textContent = shareDraft ? "💌 也给 TA 看" : "🔒 只给自己看";
-    shareBtn.classList.toggle("is-shared", shareDraft);
-  });
-
-  function render() {
-    if (!overlay.isConnected) return;
-    tip.textContent = cloud ? "" : "当前仅保存在本机；在 Supabase 执行建表 SQL 后可与 TA 同步";
-    tip.style.display = cloud ? "none" : "block";
-    if (!rows.length) {
-      list.innerHTML = `<div class="notes-empty">还没有随手记，写下第一句吧</div>`;
-      return;
-    }
-    list.innerHTML = rows.map(r => {
-      const mine = r.user_id === currentUserId;
-      return `
-        <div class="note-item ${mine ? "note-mine" : "note-ta"}">
-          <div class="note-meta">
-            <span>${mine ? "我" : "TA"} · ${noteTimeLabel(r.created_at)}</span>
-            <span class="note-visibility ${r.is_shared ? "is-shared" : ""}">${r.is_shared ? "💌 也给 TA 看" : "🔒 只给自己看"}</span>
-          </div>
-          <div class="note-content">${escapeHtml(r.content)}</div>
-          ${mine ? `<div class="note-actions">
-            <button type="button" class="note-toggle" data-id="${escapeHtml(r.id)}">${r.is_shared ? "改为隐藏" : "分享给 TA"}</button>
-            <button type="button" class="note-del" data-id="${escapeHtml(r.id)}">删除</button>
-          </div>` : ""}
-        </div>`;
-    }).join("");
-
-    list.querySelectorAll(".note-toggle").forEach(btn => {
-      btn.addEventListener("click", async () => {
-        const row = rows.find(r => r.id === btn.dataset.id);
-        if (!row) return;
-        const next = !row.is_shared;
-        cloud = await notesSetShared(row.id, next, cloud);
-        rows = rows.map(r => r.id === row.id ? { ...r, is_shared: next } : r);
-        render();
-      });
-    });
-    list.querySelectorAll(".note-del").forEach(btn => {
-      btn.addEventListener("click", async () => {
-        const ok = await showConfirm("删掉这条随手记？");
-        if (!ok) return;
-        cloud = await notesDelete(btn.dataset.id, cloud);
-        rows = rows.filter(r => r.id !== btn.dataset.id);
-        render();
-      });
+  function cardHtml(r, opts = {}) {
+    const meta = noteMeta(r);
+    const style = noteStyle(meta.style);
+    const mine = opts.mine !== undefined ? opts.mine : r.user_id === currentUserId;
+    const title = meta.title || "";
+    const dateStr = notePrettyDate(opts.date || noteDateOf(r));
+    const boxName = meta.box || style.box;
+    const img = meta.image_url || "";
+    const signature = opts.signature || (mine ? (currentProfile?.username || "我") : "TA");
+    return `
+      <div class="note-card note-card--${style.id} ${opts.large ? "note-card-large" : ""} ${opts.preview ? "note-card-preview" : ""}">
+        <div class="note-card-top">
+          <span class="note-card-en">${escapeHtml(style.en)}</span>
+          <span class="note-card-animal">${style.animal}</span>
+        </div>
+        <div class="note-card-date">${escapeHtml(dateStr)}</div>
+        ${title ? `<div class="note-card-title">${escapeHtml(title)}</div>` : ""}
+        <div class="note-card-body">${escapeHtml(r.content || "")}</div>
+        ${img ? `<img class="note-card-img" src="${escapeHtml(img)}" alt="" loading="lazy" decoding="async">` : ""}
+        <div class="note-card-foot">
+          <span>${escapeHtml(boxName)}</span>
+          <span>— ${escapeHtml(signature)} ${r.is_shared ? "💌" : "🔒"}</span>
+        </div>
+      </div>`;
+  }
+  function bindCardImages(root) {
+    root.querySelectorAll(".note-card-img").forEach(img => {
+      if (img.dataset.bound) return;
+      img.dataset.bound = "1";
+      const src = img.getAttribute("src");
+      if (src) bindLazyThumb(img, src);
     });
   }
 
-  box.querySelector("#notes-add").addEventListener("click", async () => {
-    const text = input.value.trim();
-    if (!text) return showToast("先写点什么吧", "error");
-    cloud = await notesAdd(text, shareDraft, cloud);
-    const fresh = await notesLoad();
-    rows = fresh.rows;
-    input.value = "";
+  function tipHtml() {
+    if (!cloud) return `<div class="notes-cloud-tip">当前仅保存在本机；在 Supabase 执行建表 SQL 后可与 TA 同步</div>`;
+    if (!metaOk) return `<div class="notes-cloud-tip">在 Supabase 执行一行 ALTER TABLE（见 README）后，卡片风格、配图、箱子与留言才能云端同步</div>`;
+    return "";
+  }
+
+  function filteredRows() {
+    const kw = state.search.trim().toLowerCase();
+    return rows.filter(r => {
+      if (state.box !== "all" && noteBoxOf(r) !== state.box) return false;
+      if (!kw) return true;
+      const m = noteMeta(r);
+      return [r.content, m.title, m.box].some(v => (v || "").toLowerCase().includes(kw));
+    }).sort((a, b) => (noteDateOf(b) || "").localeCompare(noteDateOf(a) || "") || (b.created_at || "").localeCompare(a.created_at || ""));
+  }
+  function bindCardClicks(root) {
+    root.querySelectorAll(".note-card-btn").forEach(btn => {
+      btn.addEventListener("click", () => { state.selectedId = btn.dataset.id; state.view = "detail"; render(); });
+    });
+  }
+  function gridHtml() {
+    const list = filteredRows();
+    return list.length ? list.map(r => `<button type="button" class="note-card-btn" data-id="${escapeHtml(r.id)}">${cardHtml(r)}</button>`).join("")
+      : `<div class="notes-empty">${rows.length ? "这个纸箱里还没有卡片" : "还没有卡片，点「写一张」开始吧"}</div>`;
+  }
+
+  function renderHome() {
+    const boxes = allBoxes();
+    view.innerHTML = `
+      <div class="notes-head">
+        <h3>📝 随手记</h3>
+        <p class="notes-sub">挑一只小动物，把今天排成一张卡片</p>
+      </div>
+      ${tipHtml()}
+      <div class="notes-toolbar">
+        <input type="search" id="notes-search" class="notes-search" placeholder="搜一搜纸箱里的记录…" value="${escapeHtml(state.search)}">
+        <button type="button" class="notes-tool-btn" id="notes-open-book">📖 我的本子</button>
+        <button type="button" class="notes-tool-btn notes-tool-primary" id="notes-compose-btn">✏️ 写一张</button>
+      </div>
+      <div class="notes-boxes">
+        <button type="button" class="notes-box-chip ${state.box === "all" ? "active" : ""}" data-box="all">全部</button>
+        ${boxes.map(b => `<button type="button" class="notes-box-chip ${state.box === b ? "active" : ""}" data-box="${escapeHtml(b)}">${escapeHtml(b)}</button>`).join("")}
+        <button type="button" class="notes-box-chip notes-box-new" id="notes-new-box">＋ 新建纸箱</button>
+      </div>
+      <div class="notes-grid" id="notes-grid">${gridHtml()}</div>
+    `;
+    bindCardImages(view);
+    bindCardClicks(view);
+    view.querySelector("#notes-search").addEventListener("input", (e) => {
+      state.search = e.target.value;
+      const grid = view.querySelector("#notes-grid");
+      if (!grid) return;
+      grid.innerHTML = gridHtml();
+      bindCardImages(grid);
+      bindCardClicks(grid);
+    });
+    view.querySelector("#notes-open-book").addEventListener("click", () => {
+      state.view = "book";
+      state.bookMonth = bookMonths()[0] || "";
+      state.bookPage = 0;
+      render();
+    });
+    view.querySelector("#notes-compose-btn").addEventListener("click", () => openCompose());
+    view.querySelector("#notes-new-box").addEventListener("click", () => {
+      const name = prompt("给新纸箱起个名字（比如：读书笔记、旅行记录）");
+      const cleaned = (name || "").trim().slice(0, 24);
+      if (!cleaned) return;
+      if (!customBoxes.includes(cleaned)) customBoxes.push(cleaned);
+      try { localStorage.setItem(customBoxesKey, JSON.stringify(customBoxes)); } catch (_) {}
+      state.box = cleaned;
+      renderHome();
+    });
+    view.querySelectorAll(".notes-box-chip[data-box]").forEach(btn => {
+      btn.addEventListener("click", () => { state.box = btn.dataset.box; renderHome(); });
+    });
+  }
+
+  function openCompose(row) {
+    state.editId = row ? row.id : null;
+    state.view = "compose";
+    if (row) {
+      const m = noteMeta(row);
+      state.style = noteStyle(m.style).id;
+      state.boxName = m.box || noteStyle(m.style).box;
+      state.draft = {
+        title: m.title || "",
+        content: row.content || "",
+        date: noteDateOf(row) || noteLocalDate(),
+        imageUrl: m.image_url || "",
+        isShared: !!row.is_shared
+      };
+    } else {
+      state.style = NOTE_STYLES[0].id;
+      state.boxName = (state.box !== "all" && !NOTE_STYLES.some(s => s.box === state.box)) ? state.box : NOTE_STYLES[0].box;
+      state.draft = { title: "", content: "", date: noteLocalDate(), imageUrl: "", isShared: false };
+    }
     render();
-    input.focus();
-  });
+  }
+
+  function renderCompose() {
+    const d = state.draft;
+    const style = noteStyle(state.style);
+    const previewRow = {
+      content: d.content || "在这里写下今天的一句话、一件小事…",
+      is_shared: d.isShared,
+      meta: { style: state.style, box: state.boxName, title: d.title, note_date: d.date, image_url: d.imageUrl }
+    };
+    const boxes = allBoxes();
+    view.innerHTML = `
+      <div class="notes-subhead">
+        <button type="button" class="notes-back" id="notes-back">← 返回</button>
+        <strong>${state.editId ? "改一张卡片" : "写一张卡片"}</strong>
+      </div>
+      ${tipHtml()}
+      <div class="notes-compose">
+        <div class="notes-preview">${cardHtml(previewRow, { mine: true, preview: true, date: d.date })}</div>
+        <input type="text" id="notes-title" class="notes-title-input" placeholder="标题（可留空）" maxlength="40" value="${escapeHtml(d.title)}">
+        <textarea id="notes-input" placeholder="今天的一句话、一件小事、一点心情…" maxlength="1000">${escapeHtml(d.content)}</textarea>
+        <div class="notes-field-row">
+          <label class="notes-label" for="notes-date">补写日期</label>
+          <input type="date" id="notes-date" class="notes-date-input" value="${escapeHtml(d.date)}">
+        </div>
+        <div class="notes-field-label">挑一只小动物 · 选信纸</div>
+        <div class="notes-styles">
+          ${NOTE_STYLES.map(s => `
+            <button type="button" class="notes-style-chip ${state.style === s.id ? "active" : ""}" data-style="${s.id}" title="${s.tag}">
+              <span>${s.animal}</span><small>${s.name}</small>
+            </button>`).join("")}
+        </div>
+        <div class="notes-field-row">
+          <label class="notes-label" for="notes-box-select">收进纸箱</label>
+          <select id="notes-box-select" class="notes-select">
+            ${[...new Set([...boxes, state.boxName])].map(b => `<option value="${escapeHtml(b)}" ${b === state.boxName ? "selected" : ""}>${escapeHtml(b)}</option>`).join("")}
+          </select>
+          <button type="button" class="notes-mini-btn" id="notes-add-box">＋ 新纸箱</button>
+        </div>
+        <div class="notes-field-row">
+          <span class="notes-label">配一张图</span>
+          <label class="notes-mini-btn notes-upload-btn">🖼️ 选图片<input type="file" id="notes-image-file" accept="image/*" hidden></label>
+          ${d.imageUrl ? `<button type="button" class="notes-mini-btn" id="notes-remove-img">移除</button>` : ""}
+        </div>
+        ${d.imageUrl ? `<div class="notes-img-preview"><img src="${escapeHtml(d.imageUrl)}" alt=""><button type="button" id="notes-img-del">×</button></div>` : ""}
+        <div class="notes-compose-foot">
+          <button type="button" class="notes-share-toggle ${d.isShared ? "is-shared" : ""}" id="notes-share-toggle">${d.isShared ? "💌 也给 TA 看" : "🔒 只给自己看"}</button>
+          <button type="button" class="notes-add" id="notes-add">${state.editId ? "改好了" : "排好了"}</button>
+        </div>
+      </div>
+    `;
+    bindCardImages(view);
+    view.querySelector("#notes-back").addEventListener("click", () => { state.view = "home"; render(); });
+
+    const syncPreview = () => {
+      const p = view.querySelector(".notes-preview");
+      if (!p) return;
+      p.innerHTML = cardHtml({
+        content: d.content || "在这里写下今天的一句话、一件小事…",
+        is_shared: d.isShared,
+        meta: { style: state.style, box: state.boxName, title: d.title, note_date: d.date, image_url: d.imageUrl }
+      }, { mine: true, preview: true, date: d.date });
+      bindCardImages(p);
+    };
+    view.querySelector("#notes-title").addEventListener("input", (e) => { d.title = e.target.value; syncPreview(); });
+    view.querySelector("#notes-input").addEventListener("input", (e) => { d.content = e.target.value; syncPreview(); });
+    view.querySelector("#notes-date").addEventListener("change", (e) => { d.date = e.target.value || noteLocalDate(); syncPreview(); });
+    view.querySelectorAll(".notes-style-chip").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const prevStyle = noteStyle(state.style);
+        if (state.boxName === prevStyle.box) state.boxName = noteStyle(btn.dataset.style).box;
+        state.style = btn.dataset.style;
+        renderCompose();
+      });
+    });
+    view.querySelector("#notes-box-select").addEventListener("change", (e) => { state.boxName = e.target.value; syncPreview(); });
+    view.querySelector("#notes-add-box").addEventListener("click", () => {
+      const name = prompt("给新纸箱起个名字（比如：读书笔记、旅行记录）");
+      const cleaned = (name || "").trim().slice(0, 24);
+      if (!cleaned) return;
+      if (!customBoxes.includes(cleaned)) customBoxes.push(cleaned);
+      try { localStorage.setItem(customBoxesKey, JSON.stringify(customBoxes)); } catch (_) {}
+      state.boxName = cleaned;
+      renderCompose();
+    });
+    view.querySelector("#notes-image-file").addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      showToast("正在上传图片…");
+      const url = await uploadImage(file);
+      if (url) { d.imageUrl = url; renderCompose(); }
+    });
+    view.querySelector("#notes-remove-img")?.addEventListener("click", () => { d.imageUrl = ""; renderCompose(); });
+    view.querySelector("#notes-img-del")?.addEventListener("click", () => { d.imageUrl = ""; renderCompose(); });
+    view.querySelector("#notes-share-toggle").addEventListener("click", () => {
+      d.isShared = !d.isShared;
+      renderCompose();
+    });
+    view.querySelector("#notes-add").addEventListener("click", async () => {
+      const text = d.content.trim();
+      if (!text) return showToast("先写点什么吧", "error");
+      const meta = {
+        style: state.style, box: state.boxName, title: d.title.trim(),
+        note_date: d.date || noteLocalDate(), image_url: d.imageUrl
+      };
+      if (state.editId) {
+        const row = findRow(state.editId);
+        if (row) meta.messages = noteMeta(row).messages || [];
+        const res = await notesUpdate(state.editId, { content: text, is_shared: !!d.isShared, meta }, cloud, metaOk);
+        cloud = res.cloud; metaOk = res.metaOk;
+        rows = rows.map(r => r.id === state.editId ? { ...r, content: text, is_shared: !!d.isShared, meta } : r);
+      } else {
+        const res = await notesAdd({ content: text, isShared: d.isShared, meta }, cloud, metaOk);
+        cloud = res.cloud; metaOk = res.metaOk;
+        const fresh = await notesLoad();
+        rows = fresh.rows; cloud = fresh.cloud; metaOk = fresh.metaOk;
+      }
+      showToast(state.editId ? "卡片已改好" : "卡片排好了 ✨", "success");
+      state.view = "home";
+      state.box = state.boxName;
+      render();
+      if (!metaOk && cloud) showToast("云端尚未启用卡片元数据，请在 Supabase 执行 README 中的 ALTER 语句", "error");
+    });
+  }
+
+  function renderDetail() {
+    const r = findRow(state.selectedId);
+    if (!r) { state.view = "home"; return renderHome(); }
+    const mine = r.user_id === currentUserId;
+    const messages = mine ? (noteMeta(r).messages || []) : [];
+    view.innerHTML = `
+      <div class="notes-subhead">
+        <button type="button" class="notes-back" id="notes-back">← 返回</button>
+        <strong>卡片详情</strong>
+      </div>
+      <div class="notes-detail">
+        ${cardHtml(r, { large: true, mine })}
+        <div class="notes-detail-actions">
+          <span class="note-visibility ${r.is_shared ? "is-shared" : ""}">${r.is_shared ? "💌 也给 TA 看" : "🔒 只给自己看"}</span>
+          ${mine ? `
+            <button type="button" class="notes-mini-btn" id="notes-detail-edit">编辑</button>
+            <button type="button" class="notes-mini-btn" id="notes-detail-share">${r.is_shared ? "改为隐藏" : "分享给 TA"}</button>
+            <button type="button" class="notes-mini-btn notes-mini-danger" id="notes-detail-del">删除</button>` : ""}
+        </div>
+        ${mine ? `
+          <div class="notes-messages">
+            <div class="notes-field-label">💬 给过去的自己留言（只给自己看）</div>
+            ${messages.length ? messages.map(m => `
+              <div class="notes-msg">
+                <span>${escapeHtml(noteTimeLabel(m.at))}</span>
+                <p>${escapeHtml(m.text)}</p>
+              </div>`).join("") : `<p class="notes-msg-empty">过段时间回头看，想对当时的自己说点什么？</p>`}
+            <div class="notes-msg-form">
+              <input type="text" id="notes-msg-input" placeholder="写一句留给以后的自己…" maxlength="200">
+              <button type="button" class="notes-mini-btn" id="notes-msg-add">留言</button>
+            </div>
+          </div>` : ""}
+      </div>
+    `;
+    bindCardImages(view);
+    view.querySelector("#notes-back").addEventListener("click", () => { state.view = "home"; render(); });
+    view.querySelector("#notes-detail-edit")?.addEventListener("click", () => openCompose(r));
+    view.querySelector("#notes-detail-share")?.addEventListener("click", async () => {
+      const next = !r.is_shared;
+      const res = await notesUpdate(r.id, { is_shared: next }, cloud, metaOk);
+      cloud = res.cloud; metaOk = res.metaOk;
+      rows = rows.map(x => x.id === r.id ? { ...x, is_shared: next } : x);
+      renderDetail();
+    });
+    view.querySelector("#notes-detail-del")?.addEventListener("click", async () => {
+      const ok = await showConfirm("删掉这张卡片？");
+      if (!ok) return;
+      cloud = await notesDelete(r.id, cloud);
+      rows = rows.filter(x => x.id !== r.id);
+      state.view = "home";
+      render();
+    });
+    view.querySelector("#notes-msg-add")?.addEventListener("click", async () => {
+      const input = view.querySelector("#notes-msg-input");
+      const text = (input.value || "").trim();
+      if (!text) return showToast("先写一句吧", "error");
+      if (cloud && !metaOk) return showToast("请先在 Supabase 执行 README 中的 ALTER 语句，解锁留言功能", "error");
+      const meta = { ...noteMeta(r), messages: [...messages, { text, at: new Date().toISOString() }] };
+      const res = await notesUpdate(r.id, { meta }, cloud, metaOk);
+      cloud = res.cloud; metaOk = res.metaOk;
+      rows = rows.map(x => x.id === r.id ? { ...x, meta } : x);
+      renderDetail();
+      showToast("留给以后的自己啦", "success");
+    });
+  }
+
+  function renderBook() {
+    const months = bookMonths();
+    if (!months.length) {
+      view.innerHTML = `
+        <div class="notes-subhead">
+          <button type="button" class="notes-back" id="notes-back">← 返回</button>
+          <strong>📖 我的本子</strong>
+        </div>
+        <div class="notes-empty">还没有卡片，先写一张再装订成册吧</div>`;
+      view.querySelector("#notes-back").addEventListener("click", () => { state.view = "home"; render(); });
+      return;
+    }
+    if (!months.includes(state.bookMonth)) state.bookMonth = months[0];
+    const monthRows = rows.filter(r => noteMonthOf(r) === state.bookMonth)
+      .sort((a, b) => (noteDateOf(a) || "").localeCompare(noteDateOf(b) || "") || (a.created_at || "").localeCompare(b.created_at || ""));
+    const [by, bm] = state.bookMonth.split("-");
+    const full = monthRows.length >= NOTE_BOOK_FULL;
+    const page = state.bookPage;
+    const total = monthRows.length;
+
+    view.innerHTML = `
+      <div class="notes-subhead">
+        <button type="button" class="notes-back" id="notes-back">← 返回</button>
+        <strong>📖 我的本子</strong>
+      </div>
+      <div class="notes-book-months">
+        ${months.map(m => `<button type="button" class="notes-box-chip ${m === state.bookMonth ? "active" : ""}" data-month="${m}">${Number(m.split("-")[0])} 年 ${Number(m.split("-")[1])} 月</button>`).join("")}
+      </div>
+      ${page === 0 ? `
+        <div class="notes-book-cover" style="background:${state.bookColor}">
+          <div class="notes-book-cover-top"><span>MY LITTLE BOOK</span><span>${state.bookMonth}</span></div>
+          <div class="notes-book-cover-mid">
+            <span class="notes-book-cover-icon">${full ? "✨" : "🌱"}</span>
+            <h4>${Number(by)} 年 ${Number(bm)} 月</h4>
+            <p>我的随手记本子</p>
+          </div>
+          <div class="notes-book-cover-foot">
+            <span>收了 ${total} 张卡片${full ? " · 已装订成册" : ` · 再写 ${NOTE_BOOK_FULL - total} 张就成册`}</span>
+          </div>
+        </div>
+        <div class="notes-book-colors">
+          ${NOTE_BOOK_COLORS.map(c => `<button type="button" class="notes-color-dot ${c === state.bookColor ? "active" : ""}" style="background:${c}" data-color="${c}" aria-label="换封面颜色"></button>`).join("")}
+        </div>
+        <div class="notes-book-nav">
+          <button type="button" class="notes-mini-btn" id="notes-book-pdf">⬇️ 存成 PDF</button>
+          <button type="button" class="notes-add" id="notes-book-open">翻开本子 →</button>
+        </div>
+      ` : `
+        <div class="notes-book-page">${cardHtml(monthRows[page - 1], { large: true })}</div>
+        <div class="notes-book-nav">
+          <button type="button" class="notes-mini-btn" id="notes-book-prev" ${page <= 1 ? "disabled" : ""}>‹ 上一页</button>
+          <span class="notes-book-pageno">${page} / ${total}</span>
+          <button type="button" class="notes-mini-btn" id="notes-book-next" ${page >= total ? "disabled" : ""}>下一页 ›</button>
+        </div>
+        <div class="notes-book-nav notes-book-nav-sub">
+          <button type="button" class="notes-mini-btn" id="notes-book-cover">回到封面</button>
+          <button type="button" class="notes-mini-btn" id="notes-book-pdf">⬇️ 存成 PDF</button>
+        </div>
+      `}
+    `;
+    bindCardImages(view);
+    view.querySelector("#notes-back").addEventListener("click", () => { state.view = "home"; render(); });
+    view.querySelectorAll(".notes-book-months [data-month]").forEach(btn => {
+      btn.addEventListener("click", () => { state.bookMonth = btn.dataset.month; state.bookPage = 0; renderBook(); });
+    });
+    view.querySelectorAll("[data-color]").forEach(btn => {
+      btn.addEventListener("click", () => { state.bookColor = btn.dataset.color; renderBook(); });
+    });
+    view.querySelector("#notes-book-open")?.addEventListener("click", () => { state.bookPage = 1; renderBook(); });
+    view.querySelector("#notes-book-cover")?.addEventListener("click", () => { state.bookPage = 0; renderBook(); });
+    view.querySelector("#notes-book-prev")?.addEventListener("click", () => { state.bookPage = Math.max(1, state.bookPage - 1); renderBook(); });
+    view.querySelector("#notes-book-next")?.addEventListener("click", () => { state.bookPage = Math.min(total, state.bookPage + 1); renderBook(); });
+    view.querySelector("#notes-book-pdf")?.addEventListener("click", async () => {
+      const btn = view.querySelector("#notes-book-pdf");
+      btn.disabled = true;
+      btn.textContent = "正在生成 PDF…";
+      try {
+        await notesExportPdfLibs();
+        const { jsPDF } = window.jspdf;
+        const pdf = new jsPDF({ unit: "mm", format: "a4" });
+        const stage = document.createElement("div");
+        stage.style.cssText = "position:fixed;left:-9999px;top:0;width:420px;background:#fff;padding:30px;";
+        document.body.appendChild(stage);
+        const pages = [`
+          <div style="height:520px;border-radius:14px;background:${state.bookColor};display:flex;flex-direction:column;justify-content:space-between;padding:32px;color:#4a3f36;font-family:serif;">
+            <div style="font-size:11px;letter-spacing:2px;opacity:.7;">MY LITTLE BOOK · ${state.bookMonth}</div>
+            <div style="text-align:center;"><div style="font-size:40px;">${full ? "✨" : "🌱"}</div><h2 style="margin:12px 0 4px;">${Number(by)} 年 ${Number(bm)} 月</h2><p style="margin:0;font-size:14px;">我的随手记本子</p></div>
+            <div style="font-size:12px;opacity:.75;">收了 ${total} 张卡片</div>
+          </div>`,
+          ...monthRows.map(r => cardHtml(r, { large: true }))];
+        for (let i = 0; i < pages.length; i++) {
+          stage.innerHTML = pages[i];
+          stage.querySelectorAll("img").forEach(img => { img.loading = "eager"; img.src = img.getAttribute("src"); });
+          await Promise.all([...stage.querySelectorAll("img")].map(img => img.complete ? Promise.resolve() : new Promise(res => { img.onload = res; img.onerror = res; })));
+          const canvas = await html2canvas(stage.firstElementChild, { scale: 2, useCORS: true, backgroundColor: "#ffffff", logging: false });
+          const imgData = canvas.toDataURL("image/jpeg", 0.9);
+          const w = 150, h = canvas.height * w / canvas.width;
+          if (i > 0) pdf.addPage();
+          pdf.addImage(imgData, "JPEG", (210 - w) / 2, Math.max(10, (297 - Math.min(h, 270)) / 2), w, Math.min(h, 270));
+        }
+        stage.remove();
+        pdf.save(`${state.bookMonth} 我的随手记.pdf`);
+        showToast("本子已存成 PDF", "success");
+      } catch (e) {
+        showToast("导出失败：" + (e?.message || "请稍后重试"), "error");
+      } finally {
+        if (btn.isConnected) { btn.disabled = false; btn.textContent = "⬇️ 存成 PDF"; }
+      }
+    });
+  }
+
+  function render() {
+    if (!overlay.isConnected) return;
+    if (state.view === "compose") renderCompose();
+    else if (state.view === "detail") renderDetail();
+    else if (state.view === "book") renderBook();
+    else renderHome();
+  }
 
   render();
 }
