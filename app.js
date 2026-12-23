@@ -4308,9 +4308,9 @@ async function showNotesDialog() {
   function bookInnerHtml(idx) {
     const c = bookCtx;
     const day = c.days[idx - 1];
-    const items = day.rows.map(r => {
+    const items = day.rows.map((r, i) => {
       const st = noteStyle(noteMeta(r).style);
-      return `<div class="notes-tl-item">
+      return `<div class="notes-tl-item ${i % 2 === 0 ? "notes-tl-left" : "notes-tl-right"}">
         <div class="notes-tl-time">${escapeHtml(noteTimeHM(r.created_at))}</div>
         <div class="notes-tl-dot" title="${escapeHtml(st.name)}">${st.animal}</div>
         <div class="notes-tl-body">
@@ -4329,7 +4329,6 @@ async function showNotesDialog() {
           <span>${day.rows.length > 1 ? `这一天记了 ${day.rows.length} 张` : "1 张"}</span>
         </div>
         <div class="notes-timeline">${items}</div>
-        <div class="notes-book-page-foot">${day.rows.length > 1 ? "按时间顺序排成的一天" : "这一天的随手记"}</div>
       </div>
     </div>`;
   }
