@@ -3959,6 +3959,7 @@ async function showNotesDialog() {
     editId: null,
     selectedId: null,
     style: NOTE_STYLES[4].id,
+    moodPicked: false,
     boxName: NOTE_STYLES[4].box,
     draft: { title: "", content: "", date: noteLocalDate(), imageUrl: "", isShared: false },
     bookMonth: "",
@@ -4107,6 +4108,7 @@ async function showNotesDialog() {
     if (row) {
       const m = noteMeta(row);
       state.style = noteStyle(m.style).id;
+      state.moodPicked = true;
       state.boxName = m.box || noteStyle(m.style).box;
       state.draft = {
         title: m.title || "",
@@ -4119,6 +4121,7 @@ async function showNotesDialog() {
     } else {
       state.draft = { title: "", content: "", date: noteLocalDate(), imageUrl: "", isShared: false };
       state.style = NOTE_STYLES[4].id;
+      state.moodPicked = false;
       state.boxName = (state.box !== "all" && !NOTE_STYLES.some(s => s.box === state.box)) ? state.box : NOTE_STYLES[4].box;
       state.view = "mood";
     }
@@ -4126,7 +4129,7 @@ async function showNotesDialog() {
   }
 
   function renderMood() {
-    const chosen = noteStyle(state.style);
+    const chosen = state.moodPicked ? noteStyle(state.style) : null;
     const dm = /^(\d{4})-(\d{2})-(\d{2})$/.exec(state.draft.date || noteLocalDate());
     const dd = dm ? new Date(Number(dm[1]), Number(dm[2]) - 1, Number(dm[3])) : new Date();
     const dateText = `今天是${dd.getFullYear()}年${dd.getMonth() + 1}月${dd.getDate()}日 周${"日一二三四五六"[dd.getDay()]}`;
@@ -4135,13 +4138,13 @@ async function showNotesDialog() {
         <div class="mood-top">
           <button type="button" class="mood-back" id="mood-back" aria-label="返回">‹</button>
           <div class="mood-date">${escapeHtml(dateText)}</div>
-          <div class="mood-title">你选择了</div>
-          <div class="mood-chosen">${escapeHtml(chosen.mood)}</div>
+          <div class="mood-title" id="mood-title">${chosen ? "你选择了" : "感受一下今天"}</div>
+          <div class="mood-chosen ${chosen ? "is-visible" : "is-empty"}" id="mood-chosen">${chosen ? escapeHtml(chosen.mood) : "轻点一只，让感受浮出来"}</div>
         </div>
-        <div class="mood-stage">
-          ${NOTE_STYLES.map(s => `
-            <button type="button" class="mood-monster mood-monster--${s.id} ${s.id === chosen.id ? "is-selected" : ""}" data-mood="${s.id}" style="--m-color:${s.color}" aria-label="${escapeHtml(s.mood)}">
-              ${moodMonsterSvg(s.id, s.id === chosen.id ? s.color : "rgba(45,134,110,.42)")}
+        <div class="mood-stage ${chosen ? "has-selection" : ""}" id="mood-stage">
+          ${NOTE_STYLES.map((s, i) => `
+            <button type="button" class="mood-monster mood-monster--${s.id} ${chosen && chosen.id === s.id ? "is-selected" : ""}" data-mood="${s.id}" style="--m-color:${s.color};--i:${i}" aria-label="${escapeHtml(s.mood)}" aria-pressed="${chosen ? chosen.id === s.id : false}">
+              <span class="mood-monster-inner">${moodMonsterSvg(s.id, "currentColor")}</span>
             </button>`).join("")}
           <span class="mood-deco mood-deco-1">✳</span>
           <span class="mood-deco mood-deco-2">✳</span>
@@ -4153,16 +4156,31 @@ async function showNotesDialog() {
         </div>
       </div>
     `;
-    view.querySelector("#mood-back").addEventListener("click", () => { state.view = "home"; render(); });
-    view.querySelectorAll(".mood-monster[data-mood]").forEach(btn => {
-      btn.addEventListener("click", () => {
-        state.style = noteStyle(btn.dataset.mood).id;
-        renderMood();
+    const stage = view.querySelector("#mood-stage");
+    const titleEl = view.querySelector("#mood-title");
+    const chosenEl = view.querySelector("#mood-chosen");
+    const monsters = [...view.querySelectorAll(".mood-monster[data-mood]")];
+    const pickMood = (id) => {
+      state.style = noteStyle(id).id;
+      state.moodPicked = true;
+      const s = noteStyle(state.style);
+      stage.classList.add("has-selection");
+      monsters.forEach(btn => {
+        const active = btn.dataset.mood === s.id;
+        btn.classList.toggle("is-selected", active);
+        btn.setAttribute("aria-pressed", String(active));
       });
-    });
+      titleEl.textContent = "你选择了";
+      chosenEl.classList.remove("is-empty");
+      chosenEl.classList.remove("is-visible");
+      chosenEl.textContent = s.mood;
+      void chosenEl.offsetWidth;
+      chosenEl.classList.add("is-visible");
+    };
+    view.querySelector("#mood-back").addEventListener("click", () => { state.view = "home"; render(); });
+    monsters.forEach(btn => btn.addEventListener("click", () => pickMood(btn.dataset.mood)));
     view.querySelector("#mood-reshuffle").addEventListener("click", () => {
-      const others = NOTE_STYLES.filter(s => s.id !== state.style);
-      state.style = others[Math.floor(Math.random() * others.length)].id;
+      state.moodPicked = false;
       renderMood();
     });
     view.querySelector("#mood-next").addEventListener("click", () => {
