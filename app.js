@@ -4,6 +4,25 @@
 const SUPABASE_URL = "https://jihygwuxpgvukruiqvqg.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_IRdpgnmzz2W6AeEj9R-1ug_ZvAlJQLE";
 
+// 更新通知：每次发布新版本只需改 version 和 items，所有用户打开网站会自动弹一次
+const UPDATE_NOTICE = {
+  version: "2026-12-24",
+  title: "这里悄悄长大了一点 ✿",
+  items: [
+    { icon: "🪪", title: "有了自己的小名片", desc: "可以起一个全世界独一份的名字，再挑张合眼缘的头像，个人页终于像自己啦。" },
+    { icon: "🔮", title: "每天来抽一支小签", desc: "联网运势配上每日一诗，还有「冬月十五」这样的农历，每天都有一点小仪式感。" },
+    { icon: "🌤️", title: "两座城市的天色", desc: "一键定位，看看彼此那边的天气；纠结今天吃什么时，就把选择题交给它。" },
+    { icon: "📅", title: "信件按年份排好队", desc: "想回看哪一年就翻哪一年，相伴的日子也从第一封信那天开始轻轻数起。" },
+    { icon: "🌱", title: "一起养一盆小植物", desc: "挑一盆合眼缘的，记得常来浇浇水，看它慢慢长大。" },
+    { icon: "🎞️", title: "年末才冒头的小册子", desc: "只有 12 月和 1 月才出现，一页一页慢慢翻，主角只有「我」自己，全是好玩的小盘点。" },
+    { icon: "✨", title: "感受此刻", desc: "原来的随手记换了个名字，挑一只今天的心情，把这一刻装进小箱子、收进本子；不想给 TA 看就悄悄藏好。" },
+    { icon: "📓", title: "会翻页的本子", desc: "像真笔记本一样一页页翻过去；同一天记了好几笔，就沿着中间的时间轴左右错开着排。" },
+    { icon: "🎨", title: "7 只心情小怪兽", desc: "躁、轻、痛、燃、空、漠、暖，从原图一只只请回来；鼠标点到谁，谁就亮着颜色浮起来，其它小伙伴退成灰灰的。" },
+    { icon: "🔑", title: "忘密码也不慌", desc: "邮箱收一封 6 位验证码，安安心心换个新密码。" }
+  ]
+};
+const UPDATE_NOTICE_KEY = "update_notice_seen_version";
+
 const client = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 // 从重置密码邮件跳回时 URL 里带 type=recovery。
@@ -121,6 +140,56 @@ function showConfirm(message) {
     overlay.appendChild(box);
     document.body.appendChild(overlay);
   });
+}
+
+// 更新通知：同一版本只在用户本机显示一次，等其它弹窗关掉后再出现
+let updateNoticeRetries = 0;
+function showUpdateNoticeIfNeeded() {
+  if (isRecovering || !currentUserId) return;
+  let seen = "";
+  try { seen = localStorage.getItem(UPDATE_NOTICE_KEY) || ""; } catch (_) {}
+  if (seen === UPDATE_NOTICE.version) return;
+  updateNoticeRetries = 0;
+
+  const show = () => {
+    if (document.querySelector(".update-notice-overlay")) return;
+    if (document.querySelector(".profile-overlay") || document.querySelector(".confirm-overlay")) {
+      if (updateNoticeRetries++ < 20) setTimeout(show, 500);
+      return;
+    }
+    const overlay = document.createElement("div");
+    overlay.className = "update-notice-overlay";
+    overlay.innerHTML = `
+      <div class="update-notice-card" role="dialog" aria-modal="true" aria-label="更新通知">
+        <button type="button" class="update-notice-close" aria-label="关闭">×</button>
+        <div class="update-notice-badge">NEW · ${escapeHtml(UPDATE_NOTICE.version)}</div>
+        <h2 class="update-notice-title">${escapeHtml(UPDATE_NOTICE.title)}</h2>
+        <ul class="update-notice-list">
+          ${UPDATE_NOTICE.items.map(it => `
+            <li class="update-notice-item">
+              <span class="update-notice-icon">${escapeHtml(it.icon)}</span>
+              <div class="update-notice-text">
+                <strong>${escapeHtml(it.title)}</strong>
+                <p>${escapeHtml(it.desc)}</p>
+              </div>
+            </li>`).join("")}
+        </ul>
+        <button type="button" class="update-notice-ok">知道啦</button>
+      </div>`;
+    const dismiss = () => {
+      try { localStorage.setItem(UPDATE_NOTICE_KEY, UPDATE_NOTICE.version); } catch (_) {}
+      overlay.remove();
+      document.removeEventListener("keydown", onKey);
+    };
+    const onKey = (e) => { if (e.key === "Escape") dismiss(); };
+    overlay.querySelector(".update-notice-close").addEventListener("click", dismiss);
+    overlay.querySelector(".update-notice-ok").addEventListener("click", dismiss);
+    overlay.addEventListener("click", (e) => { if (e.target === overlay) dismiss(); });
+    document.addEventListener("keydown", onKey);
+    document.body.appendChild(overlay);
+    requestAnimationFrame(() => overlay.classList.add("is-visible"));
+  };
+  setTimeout(show, 450);
 }
 
 function escapeHtml(str) {
@@ -539,6 +608,7 @@ function applyRoom() {
   document.documentElement.classList.remove("show-auth");
   if (authSection) authSection.style.display = "none";
   if (bottomNav) bottomNav.classList.add("is-visible");
+  showUpdateNoticeIfNeeded();
 
   // 首页不依赖聊天室，登录后直接进首页
   if (page === "home") {
