@@ -237,11 +237,44 @@ if (imageInput && imagePreview) {
   });
 }
 
+// 压缩信件图片：最长边限制 1600px，避免原图（手机动辄几 MB）拖慢列表滚动
+function compressLetterImage(file) {
+  return new Promise((resolve, reject) => {
+    if (!file.type.startsWith("image/")) return reject(new Error("请选择图片文件"));
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("读取图片失败"));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error("图片解析失败"));
+      img.onload = () => {
+        const maxSide = 1600;
+        const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+        const w = Math.max(1, Math.round(img.naturalWidth * scale));
+        const h = Math.max(1, Math.round(img.naturalHeight * scale));
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        canvas.getContext("2d").drawImage(img, 0, 0, w, h);
+        canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error("图片处理失败")), "image/jpeg", 0.85);
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 async function uploadImage(file) {
-  const fileName = Date.now() + "-" + file.name;
+  let blob;
+  try {
+    blob = await compressLetterImage(file);
+  } catch (e) {
+    showToast(e.message || "图片处理失败", "error");
+    return null;
+  }
+  const fileName = Date.now() + "-" + file.name.replace(/\.[^.]+$/, "") + ".jpg";
   const { data, error } = await client.storage
     .from("letter-images")
-    .upload(fileName, file, { cacheControl: "3600" });
+    .upload(fileName, blob, { contentType: "image/jpeg", cacheControl: "86400" });
 
   if (error) {
     showToast("上传失败：" + error.message, "error");
@@ -249,6 +282,61 @@ async function uploadImage(file) {
   }
   const { data: { publicUrl } } = client.storage.from("letter-images").getPublicUrl(fileName);
   return publicUrl;
+}
+
+// 缩略图内存缓存：把大图缩小到 144px 再给列表/弹窗显示，滚动时不再反复解码原图
+const thumbUrlCache = new Map();
+const thumbPending = new Map();
+function getThumbUrl(src) {
+  if (!src) return Promise.resolve("");
+  if (thumbUrlCache.has(src)) return Promise.resolve(thumbUrlCache.get(src));
+  if (thumbPending.has(src)) return thumbPending.get(src);
+  const p = new Promise(resolve => {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => {
+      try {
+        const size = 144;
+        const side = Math.min(img.naturalWidth, img.naturalHeight);
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = size;
+        canvas.getContext("2d").drawImage(
+          img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side,
+          0, 0, size, size
+        );
+        const url = canvas.toDataURL("image/jpeg", 0.72);
+        thumbUrlCache.set(src, url);
+        resolve(url);
+      } catch (_) {
+        // 跨域画布受限时直接回退原图
+        thumbUrlCache.set(src, src);
+        resolve(src);
+      }
+    };
+    img.onerror = () => resolve(src);
+    img.src = src;
+  });
+  thumbPending.set(src, p);
+  return p;
+}
+
+// 滚动接近卡片时才生成缩略图，避免一次性下载并解码所有原图
+function bindLazyThumb(el, src) {
+  el.decoding = "async";
+  const load = () => getThumbUrl(src).then(url => {
+    if (el.isConnected && url) el.src = url;
+  });
+  if ("IntersectionObserver" in window) {
+    const io = new IntersectionObserver(entries => {
+      if (entries.some(e => e.isIntersecting)) {
+        io.disconnect();
+        load();
+      }
+    }, { rootMargin: "300px" });
+    io.observe(el);
+  } else {
+    load();
+  }
 }
 
 // 渲染头像：默认白色圆形占位，设置了自定义头像时显示图片
@@ -2563,9 +2651,10 @@ function buildLetterCard(letter, user, mode) {
     imageUrls.forEach(src => {
       const thumb = document.createElement("img");
       thumb.className = "card-thumb";
-      thumb.src = src;
+      thumb.width = 72;
+      thumb.height = 72;
       thumb.alt = "";
-      thumb.loading = "lazy";
+      bindLazyThumb(thumb, src);
       thumb.addEventListener("click", (e) => {
         e.stopPropagation();
         openImageViewer(src);
@@ -2683,9 +2772,11 @@ function openFullLetter(letter) {
     imageUrls.forEach(src => {
       const img = document.createElement("img");
       img.className = "modal-thumb";
-      img.src = src;
+      img.width = 80;
+      img.height = 80;
       img.alt = "";
-      img.loading = "lazy";
+      img.decoding = "async";
+      getThumbUrl(src).then(url => { if (img.isConnected && url) img.src = url; });
       img.addEventListener("click", (e) => {
         e.stopPropagation();
         openImageViewer(src);

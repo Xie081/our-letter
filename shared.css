@@ -235,6 +235,13 @@ body.dark-mode .paper-yellow {
   box-shadow: 0 10px 24px var(--card-shadow);
 }
 
+/* 长列表滚动时跳过离屏卡片的布局与绘制 */
+#letters-list > .letter-card,
+#recycle-list > .letter-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 160px;
+}
+
 .letter-preview {
   font-family: "LXGW WenKai", "KaiTi", "STKaiti", "SimSun", serif;
   font-size: 15px;
@@ -554,6 +561,7 @@ body.dark-mode .badge-in {
   width: 72px;
   height: 72px;
   object-fit: cover;
+  background: var(--border-light);
   border-radius: 10px;
   box-shadow: 0 2px 8px var(--card-shadow);
   cursor: zoom-in;
@@ -579,6 +587,7 @@ body.dark-mode .badge-in {
   width: 80px;
   height: 80px;
   object-fit: cover;
+  background: var(--border-light);
   border-radius: 10px;
   box-shadow: 0 2px 8px var(--card-shadow);
   cursor: zoom-in;
