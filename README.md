@@ -163,7 +163,7 @@ python -m http.server 3000
 
 侧边栏底部「🧺 生活角落」，两个与信件无关的生活小工具，设置保存在本设备 `localStorage`：
 
-- **两地天气**：分别填写「我的城市」与「TA 的城市」，通过 Open-Meteo 地理编码与实况接口（`geocoding-api.open-meteo.com`、`api.open-meteo.com`，免密钥、支持 CORS）获取温度、体感、天气描述与当日最高/最低温，结果缓存 30 分钟。
+- **两地天气**：「我的城市」支持点击「📍 定位」自动获取当前位置（浏览器 Geolocation + BigDataCloud 反向地理编码 `api.bigdatacloud.net`，需 HTTPS 与位置权限），也可手动输入；「TA 的城市」手动填一次。天气通过 Open-Meteo 地理编码与实况接口（`geocoding-api.open-meteo.com`、`api.open-meteo.com`，免密钥、支持 CORS）获取温度、体感、天气描述与当日最高/最低温，结果缓存 30 分钟。
 - **今天吃什么**：内置 24 项候选菜单，可自行增删或恢复默认，点击「帮我选一个」带滚动动画随机决定。
 
 ## 每日一诗

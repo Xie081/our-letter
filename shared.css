@@ -1521,6 +1521,12 @@ body.has-sidebar .bottom-nav {
   color: var(--text-secondary);
 }
 
+.life-card-actions {
+  display: inline-flex;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
 .life-edit {
   width: auto;
   margin: 0;
@@ -1531,6 +1537,11 @@ body.has-sidebar .bottom-nav {
   color: var(--text-secondary);
   font-size: 11px;
   cursor: pointer;
+}
+
+.life-edit:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 
 .life-card-body {

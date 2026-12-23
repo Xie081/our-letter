@@ -1589,6 +1589,35 @@ async function lifeGetWeather(city) {
   return result;
 }
 
+// 浏览器定位 + 反向地理编码，直接得到城市名与精确经纬度
+function lifeLocate() {
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) {
+      return reject(new Error("当前浏览器不支持定位，请手动输入城市"));
+    }
+    navigator.geolocation.getCurrentPosition(async (pos) => {
+      const lat = pos.coords.latitude;
+      const lon = pos.coords.longitude;
+      try {
+        const url = `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=zh`;
+        const data = await fortuneFetch(url, 6000);
+        const raw = data?.city || data?.principalSubdivision || data?.locality || "当前位置";
+        const name = String(raw).replace(/(市|地区|自治州|特别行政区)$/, "") || "当前位置";
+        resolve({ name, lat, lon });
+      } catch (_) {
+        resolve({ name: "当前位置", lat, lon });
+      }
+    }, (err) => {
+      const tips = {
+        1: "定位权限被拒绝，请在浏览器地址栏允许位置访问，或手动输入城市",
+        2: "暂时拿不到位置，请手动输入城市",
+        3: "定位超时，请稍后重试或手动输入城市"
+      };
+      reject(new Error(tips[err.code] || "定位失败，请手动输入城市"));
+    }, { enableHighAccuracy: false, timeout: 10000, maximumAge: 10 * 60 * 1000 });
+  });
+}
+
 function showLifeDialog() {
   if (document.querySelector(".life-overlay")) return;
   const state = lifeLoadState();
@@ -1604,7 +1633,7 @@ function showLifeDialog() {
       <button type="button" class="life-tab" data-tab="food">🍜 今天吃什么</button>
     </div>
     <div class="life-panel" id="life-panel-weather">
-      <p class="life-hint">各自填一座城市，看看两边的天气。城市名保存在本设备。</p>
+      <p class="life-hint">「我的城市」可一键定位，对方的城市手动填一次即可。设置保存在本设备。</p>
       <div class="life-weather-grid" id="life-weather-grid"></div>
       <div class="life-refresh-row">
         <button type="button" class="fortune-redraw" id="life-weather-refresh">刷新天气</button>
@@ -1648,14 +1677,41 @@ function showLifeDialog() {
       head.className = "life-card-head";
       const title = document.createElement("span");
       title.textContent = label;
+      const actions = document.createElement("span");
+      actions.className = "life-card-actions";
+      if (key === "me") {
+        const locate = document.createElement("button");
+        locate.type = "button";
+        locate.className = "life-edit";
+        locate.textContent = "📍 定位";
+        locate.addEventListener("click", async () => {
+          locate.disabled = true;
+          body.textContent = "定位中…";
+          try {
+            const city = await lifeLocate();
+            state.cities.me = city;
+            lifeSaveState(state);
+            edit.textContent = "更换";
+            showToast("已定位到 " + city.name, "success");
+            await renderOne("me", body);
+          } catch (err) {
+            showToast(err.message || "定位失败", "error");
+            await renderOne("me", body);
+          } finally {
+            locate.disabled = false;
+          }
+        });
+        actions.appendChild(locate);
+      }
       const edit = document.createElement("button");
       edit.type = "button";
       edit.className = "life-edit";
       edit.textContent = state.cities[key] ? "更换" : "设置";
-      head.append(title, edit);
+      actions.appendChild(edit);
+      head.append(title, actions);
       const body = document.createElement("div");
       body.className = "life-card-body";
-      body.textContent = state.cities[key] ? "读取中…" : "还没有设置城市";
+      body.textContent = state.cities[key] ? "读取中…" : (key === "me" ? "点「📍 定位」或手动设置" : "还没有填写城市");
       card.append(head, body);
 
       edit.addEventListener("click", async () => {
@@ -1702,7 +1758,7 @@ function showLifeDialog() {
 
   const renderOne = async (key, body) => {
     const city = state.cities[key];
-    if (!city) { body.textContent = "还没有设置城市"; return; }
+    if (!city) { body.textContent = key === "me" ? "点「📍 定位」或手动设置" : "还没有填写城市"; return; }
     try {
       const w = await lifeGetWeather(city);
       if (!body.isConnected) return;
