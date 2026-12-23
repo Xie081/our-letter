@@ -249,17 +249,31 @@ async function uploadImage(file) {
   return publicUrl;
 }
 
-// 仅在设置了自定义头像时显示圆形图片，否则隐藏占位
+// 渲染头像：默认白色圆形占位，设置了自定义头像时显示图片
 function renderAvatar(el, url) {
   if (!el) return;
   el.textContent = "";
-  el.classList.toggle("has-avatar", !!url);
   if (url) {
     const img = document.createElement("img");
     img.src = url;
     img.alt = "";
     el.appendChild(img);
   }
+}
+
+// 从头像公开链接中取出 storage 路径，用于删除旧头像
+function avatarStoragePath(url) {
+  if (!url) return "";
+  const marker = "/letter-images/";
+  const idx = url.indexOf(marker);
+  return idx === -1 ? "" : decodeURIComponent(url.slice(idx + marker.length).split("?")[0]);
+}
+
+async function removeAvatarFile(url) {
+  const path = avatarStoragePath(url);
+  if (!path) return;
+  const { error } = await client.storage.from("letter-images").remove([path]);
+  if (error) console.warn("删除旧头像失败:", error);
 }
 
 // 居中裁剪并压缩头像，减少上传体积
@@ -474,18 +488,23 @@ function initSidebar() {
   sidebar.id = "app-sidebar";
   sidebar.className = "app-sidebar";
   sidebar.innerHTML = `
-    <div class="sidebar-brand">写一封信</div>
-    <div class="sidebar-room" id="sidebar-room"></div>
+    <button type="button" class="sidebar-user" id="sidebar-profile">
+      <span class="sidebar-avatar" id="sidebar-avatar"></span>
+      <span class="sidebar-user-info">
+        <span class="sidebar-user-name" id="sidebar-user-name">设置用户名</span>
+        <span class="sidebar-user-email" id="sidebar-user-email"></span>
+      </span>
+    </button>
+    <div class="sidebar-room">
+      <span id="sidebar-room">聊天室 </span>
+      <button type="button" id="sidebar-switch-room">切换聊天室</button>
+    </div>
     <nav class="sidebar-nav">
       <a href="index.html" data-page="index"><span>✍️</span>写信</a>
       <a href="letters.html" data-page="letters"><span>✉️</span>信件</a>
       <a href="recycle.html" data-page="recycle"><span>🗑️</span>回收站</a>
     </nav>
     <div class="sidebar-footer">
-      <button type="button" class="sidebar-profile" id="sidebar-profile">
-        <span class="sidebar-avatar" id="sidebar-avatar">?</span>
-        <span class="sidebar-profile-name" id="sidebar-profile-name">个人中心</span>
-      </button>
       <button type="button" class="sidebar-theme" id="sidebar-theme">🌙 暗黑模式</button>
     </div>
   `;
@@ -516,6 +535,10 @@ function initSidebar() {
     closeSidebar();
     showProfileDialog();
   });
+  sidebar.querySelector("#sidebar-switch-room").addEventListener("click", () => {
+    closeSidebar();
+    switchRoom();
+  });
   sidebar.querySelector("#sidebar-theme").addEventListener("click", () => {
     document.getElementById("darkToggle")?.click();
   });
@@ -541,10 +564,11 @@ function updateSidebar() {
     a.classList.toggle("active", a.dataset.page === page);
   });
   const name = currentProfile?.username || "设置用户名";
-  const avatar = sidebar.querySelector("#sidebar-avatar");
-  const nameEl = sidebar.querySelector("#sidebar-profile-name");
-  renderAvatar(avatar, currentProfile?.avatar_url);
+  renderAvatar(sidebar.querySelector("#sidebar-avatar"), currentProfile?.avatar_url);
+  const nameEl = sidebar.querySelector("#sidebar-user-name");
   if (nameEl) nameEl.textContent = name;
+  const emailEl = sidebar.querySelector("#sidebar-user-email");
+  if (emailEl) emailEl.textContent = currentProfile?.email || "";
   const themeBtn = sidebar.querySelector("#sidebar-theme");
   if (themeBtn) themeBtn.textContent = document.body.classList.contains("dark-mode") ? "☀️ 亮色模式" : "🌙 暗黑模式";
 }
@@ -670,7 +694,7 @@ function showProfileDialog(isFirstTime) {
 
   input.addEventListener("keydown", (e) => { if (e.key === "Enter") saveBtn.click(); });
 
-  // 头像上传（可选，未设置时不显示任何圆形占位）
+  // 头像上传（默认白色圆形占位，上传后显示图片）
   const avatarInput = document.createElement("input");
   avatarInput.type = "file";
   avatarInput.accept = "image/*";
@@ -683,6 +707,7 @@ function showProfileDialog(isFirstTime) {
       const blob = await compressAvatar(file);
       const { data: { user } } = await client.auth.getUser();
       if (!user) return showToast("登录已过期，请重新登录", "error");
+      const oldAvatarUrl = currentProfile?.avatar_url;
       const fileName = `avatars/${user.id}-${Date.now()}.jpg`;
       const { error: upErr } = await client.storage
         .from("letter-images")
@@ -692,6 +717,8 @@ function showProfileDialog(isFirstTime) {
       const { error: dbErr } = await client.from("profiles")
         .upsert({ id: user.id, avatar_url: publicUrl, updated_at: new Date().toISOString() });
       if (dbErr) return showToast("头像保存失败：" + dbErr.message, "error");
+      // 删除上一张头像，避免占用存储空间
+      await removeAvatarFile(oldAvatarUrl);
       currentProfile = { ...(currentProfile || {}), id: user.id, avatar_url: publicUrl };
       renderAvatar(avatar, publicUrl);
       refreshProfileEntry();
@@ -719,9 +746,11 @@ function showProfileDialog(isFirstTime) {
   removeAvatarBtn.addEventListener("click", async () => {
     const { data: { user } } = await client.auth.getUser();
     if (!user) return showToast("登录已过期，请重新登录", "error");
+    const oldAvatarUrl = currentProfile?.avatar_url;
     const { error } = await client.from("profiles")
       .upsert({ id: user.id, avatar_url: null, updated_at: new Date().toISOString() });
     if (error) return showToast("移除失败：" + error.message, "error");
+    await removeAvatarFile(oldAvatarUrl);
     currentProfile = { ...(currentProfile || {}), id: user.id, avatar_url: null };
     renderAvatar(avatar, null);
     refreshProfileEntry();
