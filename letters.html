@@ -9,6 +9,16 @@
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/lxgw-wenkai-webfont@1.7.0/style.css" media="print" onload="this.media='all'">
 <link rel="stylesheet" href="shared.css">
 <link rel="stylesheet" href="letter-page.css">
+<script>
+try {
+  var raw = localStorage.getItem("sb-jihygwuxpgvukruiqvqg-auth-token");
+  var s = raw && JSON.parse(raw);
+  var t = s && (s.access_token || (s.session && s.session.access_token));
+  var r = s && (s.refresh_token || (s.session && s.session.refresh_token));
+  var exp = s && (s.expires_at || (s.session && s.session.expires_at));
+  if (t && (r || !exp || exp > Math.floor(Date.now() / 1000))) document.documentElement.classList.add("has-session");
+} catch (e) {}
+</script>
 </head>
 <body>
 <button class="dark-toggle" id="darkToggle">🌙</button>

@@ -65,6 +65,9 @@ body.dark-mode {
     radial-gradient(760px 460px at 100% 108%, rgba(58, 58, 100, 0.3), transparent 55%);
 }
 
+/* 本机已有登录会话时先藏起登录框，避免切页闪一下登录界面 */
+html.has-session:not(.show-auth) #auth-section { display: none !important; }
+
 h2 {
   font-size: 28px;
   margin-bottom: 20px;

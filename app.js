@@ -466,7 +466,7 @@ function openImageViewer(src) {
 // ======================
 // 登录 / 注册 / 登出
 // ======================
-window.addEventListener("load", () => {
+function boot() {
   checkAuth();
   if (hasAuthLinkError) handleAuthLinkError();
   else checkRecoveryFlow();
@@ -474,18 +474,49 @@ window.addEventListener("load", () => {
   let savedEmail = null;
   try { savedEmail = sessionStorage.getItem("reset-code-email"); } catch (_) {}
   if (savedEmail && !hasAuthLinkError && !isRecovering) showCodeResetUI(savedEmail);
-});
+}
+if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
+else boot();
 
 async function checkAuth() {
-  const { data: { user } } = await client.auth.getUser();
-  if (!user) return;
-  currentUserId = user.id;
-  await loadMyProfile();
-  currentProfile = { ...(currentProfile || {}), id: user.id, email: user.email };
-  applyRoom();
-  initProfileEntry();
-  // 首次登录还没设用户名时，引导设置一次
-  if (!isRecovering && !currentProfile?.username) showProfileDialog(true);
+  // 先用本地缓存会话直接渲染，避免每次切页都闪一下登录界面
+  const { data: { session } } = await client.auth.getSession();
+  const cachedUser = session?.user || null;
+  if (cachedUser && !isRecovering) {
+    currentUserId = cachedUser.id;
+    currentProfile = { ...(currentProfile || {}), id: cachedUser.id, email: cachedUser.email };
+    applyRoom();
+    initProfileEntry();
+  }
+  // 再向服务端校验会话是否有效；过期则退回登录界面
+  try {
+    const { data: { user }, error } = await client.auth.getUser();
+    if (error || !user) throw error || new Error("session expired");
+    if (!cachedUser || cachedUser.id !== user.id) {
+      currentUserId = user.id;
+      currentProfile = { ...(currentProfile || {}), id: user.id, email: user.email };
+      applyRoom();
+      initProfileEntry();
+    }
+    await loadMyProfile();
+    currentProfile = { ...(currentProfile || {}), id: user.id, email: user.email };
+    refreshProfileEntry();
+    // 首次登录还没设用户名时，引导设置一次
+    if (!isRecovering && !currentProfile?.username) showProfileDialog(true);
+  } catch (_) {
+    if (isRecovering) return;
+    currentUserId = null;
+    currentProfile = null;
+    document.documentElement.classList.remove("has-session");
+    const authSection = document.getElementById("auth-section");
+    const roomSection = document.getElementById("room-section");
+    const contentSection = document.getElementById("home-section") || document.getElementById("letter-section");
+    if (authSection) authSection.style.display = "block";
+    if (roomSection) roomSection.style.display = "none";
+    if (contentSection) contentSection.style.display = "none";
+    hideSidebar();
+    document.getElementById("bottom-nav")?.classList.remove("is-visible");
+  }
 }
 
 // ======================
@@ -505,6 +536,7 @@ function applyRoom() {
     return;
   }
 
+  document.documentElement.classList.remove("show-auth");
   if (authSection) authSection.style.display = "none";
   if (bottomNav) bottomNav.classList.add("is-visible");
 
@@ -2244,6 +2276,7 @@ function showResetPasswordUI(mode = "link") {
     return;
   }
 
+  document.documentElement.classList.add("show-auth");
   if (authSection) authSection.style.display = "block";
   if (roomSection) roomSection.style.display = "none";
   if (letterSection) letterSection.style.display = "none";
