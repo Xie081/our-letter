@@ -2074,7 +2074,13 @@ async function loadHome() {
       }).filter(Boolean);
       const first = dates.slice().sort()[0];
       const [y, m, d] = first.split("-");
-      if (foot && y) foot.textContent = `第一封信写于 ${y} 年 ${Number(m)} 月 ${Number(d)} 日 · 一起写过 ${new Set(dates).size} 天`;
+      if (foot && y) {
+        const now = new Date();
+        const firstDay = Date.UTC(Number(y), Number(m) - 1, Number(d));
+        const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+        const spanDays = Math.max(1, Math.floor((today - firstDay) / 86400000) + 1);
+        foot.textContent = `第一封信写于 ${y} 年 ${Number(m)} 月 ${Number(d)} 日 · 已相伴 ${spanDays} 天`;
+      }
     } else if (foot) {
       foot.textContent = "还没有信，先写第一封吧";
     }
