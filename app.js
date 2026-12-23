@@ -3178,6 +3178,7 @@ function letterPlainText(content) {
 
 async function showYearReviewDialog(year) {
   const targetYear = Number(year) || new Date().getFullYear();
+  if (typeof window.__reviewClose === "function") window.__reviewClose();
   document.querySelector(".review-overlay")?.remove();
 
   const overlay = document.createElement("div");
@@ -3194,12 +3195,22 @@ async function showYearReviewDialog(year) {
       </div>
       <button type="button" class="review-year-btn" id="review-next">下一年 ›</button>
     </div>
-    <div class="review-body" id="review-body"><p class="review-loading">正在翻这一年的信…</p></div>
+    <div class="review-stage" id="review-stage"><p class="review-loading">正在翻这一年的信…</p></div>
+    <div class="review-nav" id="review-nav" hidden>
+      <button type="button" class="review-nav-btn" id="review-slide-prev">‹ 上一页</button>
+      <div class="review-dots" id="review-dots"></div>
+      <button type="button" class="review-nav-btn primary" id="review-slide-next">下一页 ›</button>
+    </div>
   `;
   overlay.appendChild(box);
   document.body.appendChild(overlay);
 
-  const close = () => overlay.remove();
+  const close = () => {
+    document.removeEventListener("keydown", onKey);
+    if (window.__reviewClose === close) window.__reviewClose = null;
+    overlay.remove();
+  };
+  window.__reviewClose = close;
   box.querySelector(".review-close").addEventListener("click", close);
   overlay.addEventListener("click", (e) => { if (e.target === overlay) close(); });
   box.querySelector("#review-prev").addEventListener("click", () => {
@@ -3209,7 +3220,62 @@ async function showYearReviewDialog(year) {
     close(); showYearReviewDialog(targetYear + 1);
   });
 
-  const body = box.querySelector("#review-body");
+  const stage = box.querySelector("#review-stage");
+  const nav = box.querySelector("#review-nav");
+  const dots = box.querySelector("#review-dots");
+  const slidePrev = box.querySelector("#review-slide-prev");
+  const slideNext = box.querySelector("#review-slide-next");
+  let slides = [];
+  let slideIndex = 0;
+
+  function renderSlide(index) {
+    if (!slides.length) return;
+    slideIndex = Math.max(0, Math.min(slides.length - 1, index));
+    stage.classList.remove("review-slide-in");
+    void stage.offsetWidth;
+    stage.innerHTML = slides[slideIndex];
+    stage.classList.add("review-slide-in");
+    dots.innerHTML = slides.map((_, i) =>
+      `<button type="button" class="review-dot${i === slideIndex ? " active" : ""}" data-i="${i}" aria-label="第 ${i + 1} 页"></button>`
+    ).join("");
+    dots.querySelectorAll(".review-dot").forEach(dot => {
+      dot.addEventListener("click", () => renderSlide(Number(dot.dataset.i)));
+    });
+    slidePrev.disabled = slideIndex === 0;
+    slideNext.textContent = slideIndex === slides.length - 1 ? "再看一遍 ↻" : "下一页 ›";
+  }
+
+  box.addEventListener("click", (e) => {
+    if (e.target.closest("#review-replay")) renderSlide(0);
+  });
+  slidePrev.addEventListener("click", () => renderSlide(slideIndex - 1));
+  slideNext.addEventListener("click", () => {
+    renderSlide(slideIndex === slides.length - 1 ? 0 : slideIndex + 1);
+  });
+
+  function onKey(e) {
+    if (!overlay.isConnected) return;
+    if (e.key === "Escape") return close();
+    if (!slides.length) return;
+    if (e.key === "ArrowRight") renderSlide(slideIndex + 1);
+    if (e.key === "ArrowLeft") renderSlide(slideIndex - 1);
+  }
+  document.addEventListener("keydown", onKey);
+
+  let touchX = 0, touchY = 0;
+  box.addEventListener("touchstart", (e) => {
+    if (!e.touches.length) return;
+    touchX = e.touches[0].clientX;
+    touchY = e.touches[0].clientY;
+  }, { passive: true });
+  box.addEventListener("touchend", (e) => {
+    if (!slides.length || !e.changedTouches.length) return;
+    const dx = e.changedTouches[0].clientX - touchX;
+    const dy = e.changedTouches[0].clientY - touchY;
+    if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+      renderSlide(dx < 0 ? slideIndex + 1 : slideIndex - 1);
+    }
+  }, { passive: true });
   try {
     const { data, error } = await client.from("letters")
       .select("id, content, created_at, sender_id, sender")
@@ -3223,7 +3289,7 @@ async function showYearReviewDialog(year) {
 
     const rows = data || [];
     if (!rows.length) {
-      body.innerHTML = `<div class="review-empty">📭<p>${targetYear} 年还没有留下信</p><span>点「上一年」翻翻别的年份</span></div>`;
+      stage.innerHTML = `<div class="review-empty">📭<p>${targetYear} 年还没有留下信</p><span>点「上一年」翻翻别的年份</span></div>`;
       return;
     }
 
@@ -3296,49 +3362,77 @@ async function showYearReviewDialog(year) {
         <span>${i + 1}</span>
       </div>`).join("");
 
-    body.innerHTML = `
-      <div class="review-hero">
-        <span class="review-hero-kicker">${targetYear} 年度信笺</span>
-        <div class="review-hero-main">这一年，我们一共写了 <strong>${rows.length}</strong> 封信</div>
-        <span class="review-badge">${badge}</span>
-      </div>
-      <div class="review-stats">
-        <div class="review-stat"><strong>${mineCount}</strong><span>我寄出</span></div>
-        <div class="review-stat"><strong>${rows.length - mineCount}</strong><span>TA 寄来</span></div>
-        <div class="review-stat"><strong>${writeDays}</strong><span>写信天数</span></div>
-        <div class="review-stat"><strong>${bothDays}</strong><span>同日互信</span></div>
-        <div class="review-stat"><strong>${nightCount}</strong><span>深夜来信</span></div>
-      </div>
-      <div class="review-fun-grid">
-        <div class="review-fun-card"><span>🌙</span><strong>${lateDesc}</strong><small>最晚的一封信</small></div>
-        <div class="review-fun-card"><span>⏰</span><strong>${earlyDesc}</strong><small>最早的一封信</small></div>
-        <div class="review-fun-card"><span>📅</span><strong>${busyDayLabel}</strong><small>最密集的一天</small></div>
-        <div class="review-fun-card"><span>⏳</span><strong>${maxGap ? maxGap + " 天" : "—"}</strong><small>最长的一段沉默</small></div>
-        <div class="review-fun-card review-fun-wide"><span>💬</span><strong>${topWords || "每一句都独一份"}</strong><small>这一年说得最多</small></div>
-      </div>
-      <div class="review-section">
-        <div class="review-section-title">这一年的月份</div>
+    slides = [
+      `<div class="review-page review-page-cover">
+        <div class="review-hero">
+          <span class="review-hero-kicker">${targetYear} 年度信笺</span>
+          <div class="review-hero-main">这一年，我们一共写了 <strong>${rows.length}</strong> 封信</div>
+          <span class="review-badge">${badge}</span>
+        </div>
+        <p class="review-next-hint">点「下一页」，慢慢翻一翻这一年 →</p>
+      </div>`,
+      `<div class="review-page">
+        <div class="review-page-label">01 / 关于数量</div>
+        <div class="review-page-title">一纸一纸，攒成了这一年</div>
+        <div class="review-stats">
+          <div class="review-stat"><strong>${mineCount}</strong><span>我寄出</span></div>
+          <div class="review-stat"><strong>${rows.length - mineCount}</strong><span>TA 寄来</span></div>
+          <div class="review-stat"><strong>${writeDays}</strong><span>写信天数</span></div>
+          <div class="review-stat"><strong>${bothDays}</strong><span>同日互信</span></div>
+          <div class="review-stat"><strong>${nightCount}</strong><span>深夜来信</span></div>
+        </div>
+        <p class="review-page-note">${bothDays ? `有 ${bothDays} 天，我们在同一天给彼此写了信。` : "每一封信，都各自被认真收好。"}</p>
+      </div>`,
+      `<div class="review-page">
+        <div class="review-page-label">02 / 关于时间</div>
+        <div class="review-page-title">那些不着急的时刻</div>
+        <div class="review-fun-grid">
+          <div class="review-fun-card"><span>🌙</span><strong>${lateDesc}</strong><small>最晚的一封信</small></div>
+          <div class="review-fun-card"><span>⏰</span><strong>${earlyDesc}</strong><small>最早的一封信</small></div>
+          <div class="review-fun-card"><span>📅</span><strong>${busyDayLabel}</strong><small>最密集的一天</small></div>
+          <div class="review-fun-card"><span>⏳</span><strong>${maxGap ? maxGap + " 天" : "—"}</strong><small>最长的一段沉默</small></div>
+        </div>
+      </div>`,
+      `<div class="review-page">
+        <div class="review-page-label">03 / 关于字句</div>
+        <div class="review-page-title">信里最常出现的</div>
+        <div class="review-fun-grid">
+          <div class="review-fun-card review-fun-wide"><span>💬</span><strong>${topWords || "每一句都独一份"}</strong><small>这一年说得最多</small></div>
+        </div>
+        <div class="review-section review-highlights">
+          <div class="review-highlight">
+            <span class="review-highlight-label">最长的一封信</span>
+            <strong>${longest.len} 字</strong>
+            <p class="review-excerpt">${excerpt ? "「" + escapeHtml(excerpt) + (letterPlainText(longest.letter.content).length > 80 ? "…" : "") + "」" : "一封只装着图片的信"}</p>
+          </div>
+        </div>
+      </div>`,
+      `<div class="review-page">
+        <div class="review-page-label">04 / 关于月份</div>
+        <div class="review-page-title">这一年的起起伏伏</div>
         <div class="review-chart">${bars}</div>
-      </div>
-      <div class="review-section review-highlights">
-        <div class="review-highlight">
-          <span class="review-highlight-label">最忙的月份</span>
-          <strong>${maxMonth ? busiestMonths.join("、") + " 月 · " + maxMonth + " 封" : "—"}</strong>
+        <div class="review-section review-highlights">
+          <div class="review-highlight">
+            <span class="review-highlight-label">最忙的月份</span>
+            <strong>${maxMonth ? busiestMonths.join("、") + " 月 · " + maxMonth + " 封" : "—"}</strong>
+          </div>
+          <div class="review-highlight">
+            <span class="review-highlight-label">从第一封到最后一封</span>
+            <strong>${firstDate ? fmt(firstDate) + " — " + fmt(lastDate) : "—"}</strong>
+          </div>
         </div>
-        <div class="review-highlight">
-          <span class="review-highlight-label">最长的一封信</span>
-          <strong>${longest.len} 字</strong>
-          <p class="review-excerpt">${excerpt ? "「" + escapeHtml(excerpt) + (letterPlainText(longest.letter.content).length > 80 ? "…" : "") + "」" : "一封只装着图片的信"}</p>
-        </div>
-        <div class="review-highlight">
-          <span class="review-highlight-label">从第一封到最后一封</span>
-          <strong>${firstDate ? fmt(firstDate) + " — " + fmt(lastDate) : "—"}</strong>
-        </div>
-      </div>
-      <p class="review-foot">愿往后的每一年，都还有信可翻。</p>
-    `;
+      </div>`,
+      `<div class="review-page review-page-end">
+        <div class="review-end-icon">✉️</div>
+        <div class="review-page-title">${targetYear}，谢谢你一直都在</div>
+        <p class="review-foot">愿往后的每一年，都还有信可翻。</p>
+        <button type="button" class="review-replay" id="review-replay">从第一页再看一遍</button>
+      </div>`
+    ];
+    nav.hidden = false;
+    renderSlide(0);
   } catch (e) {
-    if (overlay.isConnected) body.innerHTML = `<p class="review-empty">读取失败：${escapeHtml(e.message || "请稍后重试")}</p>`;
+    if (overlay.isConnected) stage.innerHTML = `<p class="review-empty">读取失败：${escapeHtml(e.message || "请稍后重试")}</p>`;
   }
 }
 
