@@ -301,6 +301,7 @@ if (paperPicker) {
     toggle.textContent = nowDark ? "☀️" : "🌙";
     localStorage.setItem("darkMode", nowDark);
     syncThemeColor(nowDark);
+    updateSidebar();
   });
 })();
 
@@ -359,11 +360,13 @@ function applyRoom() {
   if (!currentRoom) {
     roomSection.style.display = "block";
     letterSection.style.display = "none";
+    hideSidebar();
     return;
   }
 
   roomSection.style.display = "none";
   letterSection.style.display = "block";
+  showSidebar();
   loadDraft();
 
   const roomLabel = document.getElementById("room-label");
@@ -422,6 +425,91 @@ async function loadUsernames(userIds) {
   const { data, error } = await client.from("profiles").select("id, username").in("id", ids);
   if (error) return console.warn("读取用户名失败:", error);
   (data || []).forEach(p => usernameCache.set(p.id, p.username || ""));
+}
+
+// ======================
+// 侧边栏导航（所有屏幕，手机端为抽屉式）
+// ======================
+function initSidebar() {
+  if (document.getElementById("app-sidebar")) return updateSidebar();
+
+  const sidebar = document.createElement("aside");
+  sidebar.id = "app-sidebar";
+  sidebar.className = "app-sidebar";
+  sidebar.innerHTML = `
+    <div class="sidebar-brand">写一封信</div>
+    <div class="sidebar-room" id="sidebar-room"></div>
+    <nav class="sidebar-nav">
+      <a href="index.html" data-page="index"><span>✍️</span>写信</a>
+      <a href="letters.html" data-page="letters"><span>✉️</span>信件</a>
+      <a href="recycle.html" data-page="recycle"><span>🗑️</span>回收站</a>
+    </nav>
+    <div class="sidebar-footer">
+      <button type="button" class="sidebar-profile" id="sidebar-profile">
+        <span class="sidebar-avatar" id="sidebar-avatar">?</span>
+        <span class="sidebar-profile-name" id="sidebar-profile-name">个人中心</span>
+      </button>
+      <button type="button" class="sidebar-theme" id="sidebar-theme">🌙 暗黑模式</button>
+    </div>
+  `;
+
+  const backdrop = document.createElement("div");
+  backdrop.className = "sidebar-backdrop";
+  backdrop.addEventListener("click", closeSidebar);
+
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.id = "sidebar-toggle";
+  toggle.className = "sidebar-toggle";
+  toggle.textContent = "☰";
+  toggle.setAttribute("aria-label", "打开菜单");
+  toggle.addEventListener("click", () => document.body.classList.toggle("sidebar-open"));
+
+  document.body.append(sidebar, backdrop, toggle);
+
+  sidebar.querySelector("#sidebar-profile").addEventListener("click", () => {
+    closeSidebar();
+    showProfileDialog();
+  });
+  sidebar.querySelector("#sidebar-theme").addEventListener("click", () => {
+    document.getElementById("darkToggle")?.click();
+  });
+  sidebar.querySelectorAll(".sidebar-nav a").forEach(a => {
+    a.addEventListener("click", closeSidebar);
+  });
+
+  updateSidebar();
+}
+
+function closeSidebar() {
+  document.body.classList.remove("sidebar-open");
+}
+
+function updateSidebar() {
+  const sidebar = document.getElementById("app-sidebar");
+  if (!sidebar) return;
+  const roomEl = sidebar.querySelector("#sidebar-room");
+  if (roomEl) roomEl.textContent = "聊天室 " + currentRoom;
+  const page = getCurrentPage();
+  sidebar.querySelectorAll(".sidebar-nav a").forEach(a => {
+    a.classList.toggle("active", a.dataset.page === page);
+  });
+  const name = currentProfile?.username || "设置用户名";
+  const avatar = sidebar.querySelector("#sidebar-avatar");
+  const nameEl = sidebar.querySelector("#sidebar-profile-name");
+  if (avatar) avatar.textContent = name.slice(0, 1).toUpperCase();
+  if (nameEl) nameEl.textContent = name;
+  const themeBtn = sidebar.querySelector("#sidebar-theme");
+  if (themeBtn) themeBtn.textContent = document.body.classList.contains("dark-mode") ? "☀️ 亮色模式" : "🌙 暗黑模式";
+}
+
+function showSidebar() {
+  document.body.classList.add("has-sidebar");
+  initSidebar();
+}
+
+function hideSidebar() {
+  document.body.classList.remove("has-sidebar", "sidebar-open");
 }
 
 // 登录后在右上角显示个人中心入口（三个页面共用，不用改 HTML）
@@ -525,6 +613,7 @@ function showProfileDialog(isFirstTime) {
     currentProfile = { ...(currentProfile || {}), id: user.id, username: name };
     usernameCache.set(user.id, name);
     refreshProfileEntry();
+    updateSidebar();
     syncHeader();
     showToast("用户名已保存", "success");
     // 刷新当前页的信件署名
@@ -606,6 +695,7 @@ async function showChangeEmailDialog() {
 // 显示重置密码界面：隐藏登录/注册相关元素，只留新密码输入
 function showResetPasswordUI() {
   isRecovering = true;
+  hideSidebar();
   document.getElementById("btn-profile")?.remove();
 
   const authSection = document.getElementById("auth-section");

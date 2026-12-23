@@ -1027,3 +1027,157 @@ body.dark-mode .badge-in {
     right: 12px;
   }
 }
+
+/* ========== 侧边栏导航（所有屏幕，手机端为抽屉式） ========== */
+.app-sidebar {
+  display: none;
+  flex-direction: column;
+  position: fixed;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: 240px;
+  padding: 24px 16px;
+  background: var(--bg-surface);
+  border-right: 1px solid var(--border-light);
+  box-shadow: 4px 0 24px var(--card-shadow);
+  z-index: 120;
+}
+
+body.has-sidebar .app-sidebar { display: flex; }
+
+.sidebar-brand {
+  font-size: 22px;
+  padding: 0 8px 4px;
+}
+
+.sidebar-room {
+  font-size: 12px;
+  color: var(--text-secondary);
+  padding: 0 8px 18px;
+  border-bottom: 1px solid var(--border-light);
+  margin-bottom: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sidebar-nav a {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  color: var(--text-secondary);
+  text-decoration: none;
+  font-size: 15px;
+  transition: background 0.2s ease, color 0.2s ease;
+}
+
+.sidebar-nav a:hover { background: var(--bg-body); }
+
+.sidebar-nav a.active {
+  background: var(--btn-primary);
+  color: var(--text-onbtn);
+}
+
+.sidebar-footer {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-light);
+}
+
+.sidebar-profile,
+.sidebar-theme {
+  width: 100%;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--bg-body);
+  color: var(--text-primary);
+  border: 1px solid var(--border-light);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  text-align: left;
+}
+
+.sidebar-avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--btn-primary);
+  color: var(--text-onbtn);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  flex: 0 0 auto;
+}
+
+.sidebar-profile-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-toggle {
+  display: none;
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  z-index: 130;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  margin: 0;
+  border-radius: 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-light);
+  color: var(--text-primary);
+  box-shadow: 0 2px 10px var(--card-shadow);
+  font-size: 18px;
+  align-items: center;
+  justify-content: center;
+}
+
+.sidebar-backdrop {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: var(--overlay-bg);
+  z-index: 110;
+}
+
+/* 有侧边栏时隐藏重复的入口 */
+body.has-sidebar .dark-toggle,
+body.has-sidebar .profile-entry,
+body.has-sidebar .top-nav,
+body.has-sidebar .bottom-nav {
+  display: none !important;
+}
+
+@media (min-width: 768px) {
+  body.has-sidebar { padding: 16px 16px 16px 256px; }
+}
+
+@media (max-width: 767px) {
+  body.has-sidebar { padding: 64px 12px 24px; }
+  body.has-sidebar .sidebar-toggle { display: flex; }
+  body.has-sidebar .app-sidebar {
+    transform: translateX(-100%);
+    transition: transform 0.25s ease;
+  }
+  body.sidebar-open .app-sidebar { transform: translateX(0); }
+  body.sidebar-open .sidebar-backdrop { display: block; }
+}
