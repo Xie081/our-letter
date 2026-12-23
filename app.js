@@ -599,7 +599,6 @@ function initSidebar() {
       </button>
       <button type="button" class="sidebar-theme" id="sidebar-garden"><span>🌱 小盆栽</span></button>
       <button type="button" class="sidebar-theme" id="sidebar-notes"><span>📝 随手记</span></button>
-      <button type="button" class="sidebar-theme" id="sidebar-review"><span>📖 年度回顾</span></button>
       <button type="button" class="sidebar-theme" id="sidebar-theme">🌙 暗黑模式</button>
     </div>
   `;
@@ -653,10 +652,6 @@ function initSidebar() {
   sidebar.querySelector("#sidebar-notes").addEventListener("click", () => {
     closeSidebar();
     showNotesDialog();
-  });
-  sidebar.querySelector("#sidebar-review").addEventListener("click", () => {
-    closeSidebar();
-    showYearReviewDialog(selectedYear === "all" ? undefined : selectedYear);
   });
   sidebar.querySelector("#sidebar-theme").addEventListener("click", () => {
     document.getElementById("darkToggle")?.click();
@@ -2098,7 +2093,26 @@ async function loadHome() {
 
   document.getElementById("home-garden")?.addEventListener("click", showGardenDialog);
   document.getElementById("home-notes")?.addEventListener("click", showNotesDialog);
-  document.getElementById("home-review")?.addEventListener("click", () => showYearReviewDialog());
+
+  const reviewYear = defaultReviewYear();
+  const reviewBar = document.getElementById("home-review");
+  if (reviewBar) {
+    if (isReviewSeason()) {
+      reviewBar.style.display = "block";
+      reviewBar.textContent = `✨ ${reviewYear} 年度信笺已生成 · 点开看看`;
+      reviewBar.onclick = () => showYearReviewDialog(reviewYear);
+      let seen = false;
+      try { seen = !!localStorage.getItem(reviewSeenKey(reviewYear)); } catch (_) {}
+      if (!seen) {
+        try { localStorage.setItem(reviewSeenKey(reviewYear), "1"); } catch (_) {}
+        setTimeout(() => {
+          if (home.isConnected && !document.querySelector(".review-overlay")) showYearReviewDialog(reviewYear);
+        }, 900);
+      }
+    } else {
+      reviewBar.style.display = "none";
+    }
+  }
 
   const day = getDayPoem();
   const greetingEl = document.getElementById("home-greeting");
@@ -2577,8 +2591,6 @@ async function loadLetters() {
   if (!user) return showToast("登录已过期，请重新登录", "error");
 
   loadYearFilter();
-  const reviewBtn = document.getElementById("year-review-btn");
-  if (reviewBtn) reviewBtn.onclick = () => showYearReviewDialog(selectedYear === "all" ? undefined : selectedYear);
 
   let query = client.from("letters")
     .select("*", { count: "exact" })
@@ -3142,8 +3154,24 @@ async function hardDelete(id) {
 }
 
 // ======================
-// 年度信笺回顾
+// 年度信笺回顾（仅 12 月 / 1 月出现提示）
 // ======================
+const REVIEW_KEYWORDS = ["想你", "晚安", "早上好", "今天", "天气", "好好吃饭", "见面", "抱抱", "爱你", "辛苦了", "开心", "下雨", "月亮", "想见你", "慢慢来"];
+
+function isReviewSeason() {
+  const m = new Date().getMonth();
+  return m === 11 || m === 0; // 12 月或 1 月
+}
+
+function defaultReviewYear() {
+  const now = new Date();
+  return now.getMonth() === 0 ? now.getFullYear() - 1 : now.getFullYear();
+}
+
+function reviewSeenKey(year) {
+  return `year-review-seen:${currentUserId || "guest"}:${currentRoom || "none"}:${year}`;
+}
+
 function letterPlainText(content) {
   return (content || "").replace(/!\[img]\(.*?\)/g, "").replace(/\s+/g, " ").trim();
 }
@@ -3226,6 +3254,40 @@ async function showYearReviewDialog(year) {
     const validDates = dates.filter(Boolean);
     const firstDate = validDates[0], lastDate = validDates[validDates.length - 1];
     const fmt = d => `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, "0")}.${String(d.getDate()).padStart(2, "0")}`;
+    const hm = d => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+    const hourNum = d => d.getHours() + d.getMinutes() / 60;
+    const lateSort = d => hourNum(d) < 5 ? hourNum(d) + 24 : hourNum(d);
+    const latest = validDates.slice().sort((a, b) => lateSort(b) - lateSort(a))[0];
+    const earliest = validDates.slice().sort((a, b) => hourNum(a) - hourNum(b))[0];
+    const lateDesc = latest ? (latest.getHours() < 5 ? `凌晨 ${hm(latest)}` : hm(latest)) : "—";
+    const earlyDesc = earliest ? hm(earliest) : "—";
+    const nightCount = validDates.filter(d => d.getHours() >= 23 || d.getHours() < 5).length;
+
+    const dayCountMap = new Map();
+    dayKeys.forEach(k => { if (k) dayCountMap.set(k, (dayCountMap.get(k) || 0) + 1); });
+    const busiestDay = [...dayCountMap.entries()].sort((a, b) => b[1] - a[1])[0];
+    const busyDayLabel = busiestDay
+      ? `${Number(busiestDay[0].slice(5, 7))} 月 ${Number(busiestDay[0].slice(8, 10))} 日 · ${busiestDay[1]} 封`
+      : "—";
+    const uniqueDays = [...dayCountMap.keys()].sort().map(k =>
+      Date.UTC(Number(k.slice(0, 4)), Number(k.slice(5, 7)) - 1, Number(k.slice(8, 10))));
+    let maxGap = 0;
+    for (let i = 1; i < uniqueDays.length; i++) {
+      maxGap = Math.max(maxGap, Math.round((uniqueDays[i] - uniqueDays[i - 1]) / 86400000));
+    }
+    const allText = rows.map(r => letterPlainText(r.content)).join(" ");
+    const topWords = REVIEW_KEYWORDS
+      .map(k => ({ k, n: allText.split(k).length - 1 }))
+      .filter(x => x.n > 0)
+      .sort((a, b) => b.n - a.n)
+      .slice(0, 3)
+      .map(x => x.k)
+      .join(" · ");
+    const writeDays = new Set(dayKeys.filter(Boolean)).size;
+    let badge = "🌿 慢慢写的人";
+    if (nightCount >= 5) badge = "🌙 深夜写信人";
+    if (bothDays >= 3 && bothDays >= Math.round(writeDays * 0.5)) badge = "💌 双向奔赴";
+    if (rows.length >= 100) badge = "✉️ 纸短情长";
     const excerpt = letterPlainText(longest.letter.content).slice(0, 80);
 
     const bars = monthCounts.map((c, i) => `
@@ -3235,12 +3297,24 @@ async function showYearReviewDialog(year) {
       </div>`).join("");
 
     body.innerHTML = `
+      <div class="review-hero">
+        <span class="review-hero-kicker">${targetYear} 年度信笺</span>
+        <div class="review-hero-main">这一年，我们一共写了 <strong>${rows.length}</strong> 封信</div>
+        <span class="review-badge">${badge}</span>
+      </div>
       <div class="review-stats">
-        <div class="review-stat"><strong>${rows.length}</strong><span>一共写了</span></div>
         <div class="review-stat"><strong>${mineCount}</strong><span>我寄出</span></div>
         <div class="review-stat"><strong>${rows.length - mineCount}</strong><span>TA 寄来</span></div>
-        <div class="review-stat"><strong>${new Set(dayKeys.filter(Boolean)).size}</strong><span>写信天数</span></div>
+        <div class="review-stat"><strong>${writeDays}</strong><span>写信天数</span></div>
         <div class="review-stat"><strong>${bothDays}</strong><span>同日互信</span></div>
+        <div class="review-stat"><strong>${nightCount}</strong><span>深夜来信</span></div>
+      </div>
+      <div class="review-fun-grid">
+        <div class="review-fun-card"><span>🌙</span><strong>${lateDesc}</strong><small>最晚的一封信</small></div>
+        <div class="review-fun-card"><span>⏰</span><strong>${earlyDesc}</strong><small>最早的一封信</small></div>
+        <div class="review-fun-card"><span>📅</span><strong>${busyDayLabel}</strong><small>最密集的一天</small></div>
+        <div class="review-fun-card"><span>⏳</span><strong>${maxGap ? maxGap + " 天" : "—"}</strong><small>最长的一段沉默</small></div>
+        <div class="review-fun-card review-fun-wide"><span>💬</span><strong>${topWords || "每一句都独一份"}</strong><small>这一年说得最多</small></div>
       </div>
       <div class="review-section">
         <div class="review-section-title">这一年的月份</div>
