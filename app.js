@@ -4178,6 +4178,17 @@ async function showNotesDialog() {
       chosenEl.classList.add("is-visible");
     };
     view.querySelector("#mood-back").addEventListener("click", () => { state.view = "home"; render(); });
+    stage.addEventListener("pointerover", (e) => {
+      if (e.pointerType !== "mouse") return;
+      const btn = e.target.closest(".mood-monster[data-mood]");
+      if (!btn) return;
+      monsters.forEach(m => m.classList.toggle("is-hover", m === btn));
+      stage.classList.add("is-hovering");
+    });
+    stage.addEventListener("pointerleave", () => {
+      stage.classList.remove("is-hovering");
+      monsters.forEach(m => m.classList.remove("is-hover"));
+    });
     monsters.forEach(btn => btn.addEventListener("click", () => pickMood(btn.dataset.mood)));
     view.querySelector("#mood-reshuffle").addEventListener("click", () => {
       state.moodPicked = false;
