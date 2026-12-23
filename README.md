@@ -45,7 +45,9 @@
 ### 2. Auth → Providers → Email
 
 - 启用 Email 登录；按需开启 **Confirm email** 与 **Secure email change**
-- 邮件模板（Confirm sign up / Reset Password / Confirm Email Change）中的链接使用 `{{ .ConfirmationURL }}`
+- 邮件模板：
+  - **Reset Password（重置密码）**：使用 `{{ .Token }}` 展示 6 位数字验证码（推荐模板见下方「密码重置与改邮箱流程」），不要再让用户点邮件链接
+  - **Confirm sign up / Confirm Email Change**：链接使用 `{{ .ConfirmationURL }}`
 - 内置 SMTP 默认限制：**所有发邮件端点合计每小时 2 封**，且 `/auth/v1/recover` 有 60 秒冷却。需要更高频率时在 **Authentication → Emails → SMTP Settings** 配置自定义 SMTP，并关闭邮件服务的链接追踪
 
 ### 3. 数据库表 `public.letters`
@@ -224,12 +226,18 @@ python -m http.server 3000
 
 ## 密码重置与改邮箱流程
 
-1. 登录页点「忘记密码？」→ 输入注册邮箱 → `auth.resetPasswordForEmail()` 发送邮件
-2. 点击邮件链接跳回 `/index.html`：
-   - 隐式流程 `#access_token=...&type=recovery` 由 SDK 解析并触发 `PASSWORD_RECOVERY`
-   - PKCE 流程 `?code=...` 由 `exchangeCodeForSession()` 处理
-   - 新版模板 `?token_hash=...&type=recovery` 由 `verifyOtp()` 处理
-3. 显示新密码表单 → `auth.updateUser({ password })` 更新后退出登录
+1. 登录页点「忘记密码？」→ 输入注册邮箱 → `auth.resetPasswordForEmail()` 发送邮件，页面直接切到验证码重置表单
+2. 在邮件里看到 6 位验证码，填入验证码 + 新密码 → `auth.verifyOtp({ email, token, type: "recovery" })` 验证通过后 `auth.updateUser({ password })` 更新密码，随后退出登录回到登录页；可点「重新发送验证码」（60 秒冷却）
+3. **Supabase 后台设置**：Authentication → Emails → Templates → **Reset Password**，把邮件正文改成验证码形式，例如：
+
+   ```html
+   <h2>重置密码</h2>
+   <p>你正在重置 <strong>{{ .Email }}</strong> 的密码，验证码是：</p>
+   <p style="font-size:28px; letter-spacing:6px; font-weight:bold;">{{ .Token }}</p>
+   <p>验证码 1 小时内有效，请勿告诉他人。若不是你本人操作，忽略这封邮件即可。</p>
+   ```
+
+   这样邮箱安全扫描不会「提前点链接」导致验证码失效。旧版链接模板（`{{ .ConfirmationURL }}`）也仍兼容：隐式流程 `#access_token`、`?code=`、`?token_hash=&type=recovery` 会分别由 SDK / `exchangeCodeForSession()` / `verifyOtp()` 处理并拉起新密码表单。
 4. 登录后点左上角三根横杠 → 顶部用户区查看头像/用户名/邮箱或进入个人中心；侧边栏内可切换聊天室，底部可切换暗黑模式；个人中心支持设置用户名、上传/更换/移除头像、修改绑定邮箱、退出登录；改邮箱调用 `auth.updateUser({ email })`，开启 Secure email change 时需新旧邮箱都点确认链接才生效
 
 ## 门户首页
@@ -284,7 +292,7 @@ python -m http.server 3000
 
 ## 常见问题
 
-- **邮件链接报 `otp_expired`**：Supabase 邮件链接是一次性的，重复点击、邮箱安全扫描或 SMTP 链接追踪提前访问都会使其失效。重新发一封新邮件并立即点击一次；把 `no-reply@<项目ref>.mail.supabase.com` 加入白名单，关闭 SMTP 链接追踪。
+- **邮件链接报 `otp_expired` / 验证码无效**：按上面「密码重置与改邮箱流程」把 Reset Password 模板改成只显示 `{{ .Token }}` 验证码，即可避免邮箱安全扫描或 SMTP 链接追踪提前消费一次性链接；若仍在用旧链接模板，需重新发一封邮件并只点一次，同时把 `no-reply@<项目ref>.mail.supabase.com` 加入白名单、关闭链接追踪。
 - **提示 `Email rate limit exceeded`**：内置 SMTP 每小时 2 封，需等待或配置自定义 SMTP。
 - **点击忘记密码没反应 / 没收到邮件**：`resetPasswordForEmail` 对未注册邮箱会静默成功不发送；确认邮箱已注册且已确认。
 - **发信报 `column "sender_id" does not exist`**：先在 Supabase SQL Editor 执行上面的 `sender_id` 迁移 SQL。

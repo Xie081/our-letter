@@ -15,11 +15,17 @@ const authLinkErrorParams = new URLSearchParams(location.hash.replace(/^#/, ""))
 const authLinkErrorCode = authLinkErrorParams.get("error_code");
 const hasAuthLinkError = !!authLinkErrorCode;
 
+// 验证码重置状态（默认走邮件链接兼容模式；点「忘记密码？」后切成验证码模式）
+let resetEmail = "";
+let resetMode = "link";
+let resendTimer = null;
+
 // 以 SDK 的 PASSWORD_RECOVERY 事件为准：恢复会话真正建立成功时才拉起重置表单
 client.auth.onAuthStateChange((event) => {
   if (event === "PASSWORD_RECOVERY") {
+    if (isRecovering && resetMode === "code") return;
     isRecovering = true;
-    showResetPasswordUI();
+    showResetPasswordUI("link");
   }
 });
 
@@ -464,6 +470,10 @@ window.addEventListener("load", () => {
   checkAuth();
   if (hasAuthLinkError) handleAuthLinkError();
   else checkRecoveryFlow();
+  // 切到邮箱 App 看验证码时若页面被刷新，恢复验证码输入界面
+  let savedEmail = null;
+  try { savedEmail = sessionStorage.getItem("reset-code-email"); } catch (_) {}
+  if (savedEmail && !hasAuthLinkError && !isRecovering) showCodeResetUI(savedEmail);
 });
 
 async function checkAuth() {
@@ -490,7 +500,7 @@ function applyRoom() {
 
   // 重置密码优先：不要让登录态把重置表单冲掉
   if (isRecovering) {
-    showResetPasswordUI();
+    showResetPasswordUI(resetMode);
     return;
   }
 
@@ -2227,9 +2237,10 @@ async function loadHome() {
   }).catch(() => {});
 }
 
-// 显示重置密码界面：隐藏登录/注册相关元素，只留新密码输入
-function showResetPasswordUI() {
+// 显示重置密码界面：mode = "code" 为验证码模式，"link" 为邮件链接兼容模式
+function showResetPasswordUI(mode = "link") {
   isRecovering = true;
+  resetMode = mode;
   hideSidebar();
   document.getElementById("btn-profile")?.remove();
 
@@ -2259,7 +2270,12 @@ function showResetPasswordUI() {
   const title = document.querySelector("#auth-section h2");
   if (title) title.textContent = "重置密码";
   const sub = document.querySelector("#auth-section .subtitle");
-  if (sub) sub.textContent = "请设置一个新密码";
+  if (sub) sub.textContent = mode === "code"
+    ? `验证码已发往 ${resetEmail}，请查收邮件`
+    : "请设置一个新密码";
+
+  const codeWrap = document.getElementById("reset-code-wrap");
+  if (codeWrap) codeWrap.style.display = mode === "code" ? "block" : "none";
 
   resetSection.style.display = "block";
 
@@ -2270,7 +2286,10 @@ function showResetPasswordUI() {
     backBtn.className = "btn-link";
     backBtn.textContent = "返回登录";
     backBtn.style.cssText = "display:block; margin:8px auto 0;";
-    backBtn.addEventListener("click", () => location.replace(location.pathname));
+    backBtn.addEventListener("click", () => {
+      try { sessionStorage.removeItem("reset-code-email"); } catch (_) {}
+      location.replace(location.pathname);
+    });
     resetSection.appendChild(backBtn);
   }
 }
@@ -2279,7 +2298,7 @@ function showResetPasswordUI() {
 function handleAuthLinkError() {
   const desc = authLinkErrorParams.get("error_description") || "";
   const tip = authLinkErrorCode === "otp_expired"
-    ? "重置链接已失效或已被邮箱安全扫描提前访问，请重新发送邮件并立即点击（仅点一次）"
+    ? "重置链接已失效，请返回登录页点「忘记密码？」重新获取验证码"
     : "重置链接不可用：" + desc;
 
   const overlay = document.createElement("div");
@@ -2397,9 +2416,67 @@ async function forgotPassword() {
         : "发送失败：" + error.message;
       return showToast(msg, "error");
     }
-    showToast("若该邮箱已注册，重置邮件已发出，请查收并立即点击（仅点一次）", "success");
+    showCodeResetUI(email);
+    showToast("若该邮箱已注册，验证码已发出，请查收邮件", "success");
   } finally {
     if (btn) btn.disabled = false;
+  }
+}
+
+function showCodeResetUI(email) {
+  resetEmail = email;
+  try { sessionStorage.setItem("reset-code-email", email); } catch (_) {}
+  showResetPasswordUI("code");
+  const codeInput = document.getElementById("reset-code");
+  const pwdInput = document.getElementById("new-password");
+  if (codeInput) {
+    codeInput.value = "";
+    setTimeout(() => codeInput.focus(), 60);
+  }
+  if (pwdInput) pwdInput.value = "";
+  startResendCooldown();
+}
+
+function startResendCooldown() {
+  if (resendTimer) clearInterval(resendTimer);
+  let left = 60;
+  const btn = document.getElementById("btn-resend-code");
+  const paint = () => {
+    if (!btn) return;
+    btn.disabled = left > 0;
+    btn.textContent = left > 0 ? `重新发送验证码 (${left}s)` : "重新发送验证码";
+  };
+  paint();
+  resendTimer = setInterval(() => {
+    left--;
+    paint();
+    if (left <= 0) {
+      clearInterval(resendTimer);
+      resendTimer = null;
+      paint();
+    }
+  }, 1000);
+}
+
+async function resendResetCode() {
+  if (!resetEmail || resendTimer) return;
+  const btn = document.getElementById("btn-resend-code");
+  if (btn) btn.disabled = true;
+  try {
+    const { error } = await client.auth.resetPasswordForEmail(resetEmail, {
+      redirectTo: location.origin + "/index.html",
+    });
+    if (error) {
+      const msg = (error.status === 429 || /rate limit/i.test(error.message || ""))
+        ? "发送过于频繁（内置邮件每小时限 2 封），请稍后重试或配置自定义 SMTP"
+        : "发送失败：" + error.message;
+      showToast(msg, "error");
+    } else {
+      showToast("新的验证码已发出，旧验证码作废", "success");
+      startResendCooldown();
+    }
+  } finally {
+    if (btn && !resendTimer) btn.disabled = false;
   }
 }
 
@@ -2407,14 +2484,44 @@ async function resetPassword() {
   const newPassword = document.getElementById("new-password").value;
   if (newPassword.length < 6) return showToast("新密码至少 6 位", "error");
 
-  const { data: { session } } = await client.auth.getSession();
-  if (!session) return showToast("重置会话已失效，请重新发送重置邮件", "error");
+  if (resetMode === "code") {
+    const code = (document.getElementById("reset-code")?.value || "").trim();
+    if (!/^\d{6,8}$/.test(code)) return showToast("请输入邮件里的 6 位数字验证码", "error");
+    if (!resetEmail) return showToast("请返回登录页重新输入邮箱", "error");
+
+    const btn = document.getElementById("btn-reset-pwd");
+    if (btn) btn.disabled = true;
+    try {
+      const { error } = await client.auth.verifyOtp({
+        email: resetEmail,
+        token: code,
+        type: "recovery",
+      });
+      if (error) return showToast("验证码无效或已过期：" + error.message, "error");
+      // 验证码已通过，后续若改密码失败可直接重试，不必重新输验证码
+      resetMode = "link";
+      const codeWrap = document.getElementById("reset-code-wrap");
+      if (codeWrap) codeWrap.style.display = "none";
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  } else {
+    const { data: { session } } = await client.auth.getSession();
+    if (!session) return showToast("重置会话已失效，请重新发送重置邮件", "error");
+  }
 
   const { error } = await client.auth.updateUser({ password: newPassword });
   if (error) return showToast(error.message, "error");
 
   showToast("密码重置成功！", "success");
   isRecovering = false;
+  resetMode = "link";
+  resetEmail = "";
+  try { sessionStorage.removeItem("reset-code-email"); } catch (_) {}
+  if (resendTimer) {
+    clearInterval(resendTimer);
+    resendTimer = null;
+  }
   await client.auth.signOut();
   // 清掉 URL 里的 recovery token，避免刷新后仍停在重置界面
   history.replaceState(null, "", location.pathname);
@@ -2428,6 +2535,7 @@ document.getElementById("btn-login")?.addEventListener("click", login);
 document.getElementById("btn-register")?.addEventListener("click", register);
 document.getElementById("btn-forgot")?.addEventListener("click", forgotPassword);
 document.getElementById("btn-reset-pwd")?.addEventListener("click", resetPassword);
+document.getElementById("btn-resend-code")?.addEventListener("click", resendResetCode);
 document.getElementById("btn-enter-room")?.addEventListener("click", enterRoom);
 document.getElementById("roomCode")?.addEventListener("keydown", (e) => {
   if (e.key === "Enter") enterRoom();

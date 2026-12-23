@@ -22,6 +22,10 @@
   <button id="btn-register">注册</button>
   <button id="btn-forgot" class="btn-link">忘记密码？</button>
   <div id="reset-pwd-section" style="display:none; margin-top:12px;">
+    <div id="reset-code-wrap" style="display:none;">
+      <input type="text" id="reset-code" inputmode="numeric" maxlength="8" placeholder="邮件里的 6 位验证码" autocomplete="one-time-code">
+      <button type="button" id="btn-resend-code" class="btn-link" style="margin:2px 0 6px;">重新发送验证码</button>
+    </div>
     <input type="password" id="new-password" placeholder="输入新密码（至少6位）">
     <button id="btn-reset-pwd">重置密码</button>
   </div>
