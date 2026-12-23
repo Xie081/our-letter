@@ -1321,6 +1321,12 @@ const POEM_LUNAR_FESTIVALS = {
   "1-1": "春节", "1-15": "元宵", "2-2": "龙抬头", "5-5": "端午",
   "7-7": "七夕", "8-15": "中秋", "9-9": "重阳", "12-8": "腊八", "12-23": "小年", "12-24": "小年"
 };
+const POEM_LUNAR_MONTHS = ["正月","二月","三月","四月","五月","六月","七月","八月","九月","十月","冬月","腊月"];
+const POEM_LUNAR_DAYS = [
+  "初一","初二","初三","初四","初五","初六","初七","初八","初九","初十",
+  "十一","十二","十三","十四","十五","十六","十七","十八","十九","二十",
+  "廿一","廿二","廿三","廿四","廿五","廿六","廿七","廿八","廿九","三十"
+];
 
 function poemLunarYearDays(y) {
   let sum = 348;
@@ -1373,7 +1379,9 @@ function getDayPoem(date = new Date()) {
   const term = poemSolarTerm(date);
   const week = ["日", "一", "二", "三", "四", "五", "六"][date.getDay()];
   const dateLabel = `${y} 年 ${m} 月 ${d} 日 · 星期${week}`;
-  const lunarLabel = lunar ? `农历 ${lunar.year} 年 ${lunar.isLeap ? "闰" : ""}${lunar.month} 月 ${lunar.day} 日` : "";
+  const lunarLabel = lunar
+    ? `农历 ${(lunar.isLeap ? "闰" : "") + (POEM_LUNAR_MONTHS[lunar.month - 1] || lunar.month + "月") + (POEM_LUNAR_DAYS[lunar.day - 1] || lunar.day + "日")}`
+    : "";
 
   let tag = "", tagType = "", pool = [];
   const solarFest = POEM_SOLAR_FESTIVALS[md];
@@ -1432,7 +1440,7 @@ async function drawAnotherPoem(day, current) {
           t: data.origin.title,
           a: [data.origin.dynasty, data.origin.author].filter(Boolean).join(" · "),
           l: content.slice(0, 4),
-          n: "今日诗词 · 联网偶然翻到的一句"
+          online: true
         };
       }
     }
@@ -1461,7 +1469,6 @@ function showPoemDialog() {
       <h3 class="poem-title" id="poem-title"></h3>
       <p class="poem-author" id="poem-author"></p>
       <div class="poem-lines" id="poem-lines"></div>
-      <p class="poem-note" id="poem-note"></p>
     </div>
     <div class="fortune-foot">
       <button type="button" class="fortune-redraw" id="poem-redraw">再读一首</button>
@@ -1483,7 +1490,6 @@ function showPoemDialog() {
       el.textContent = line;
       lines.appendChild(el);
     });
-    box.querySelector("#poem-note").textContent = poem.n || "";
   };
   box.querySelector("#poem-date").textContent = day.dateLabel;
   box.querySelector("#poem-lunar").textContent = day.lunarLabel + (day.tagType === "节气" ? " · 今日" + day.tag : "");
@@ -1495,7 +1501,7 @@ function showPoemDialog() {
     btn.disabled = true;
     btn.textContent = "翻页中…";
     shown = await drawAnotherPoem(day, shown);
-    renderPoem(shown, shown.n?.startsWith("今日诗词") ? "今日诗词 · 联网" : `${day.tag} · ${day.tagType}`);
+    renderPoem(shown, shown.online ? "今日诗词 · 联网" : `${day.tag} · ${day.tagType}`);
     btn.disabled = false;
     btn.textContent = "再读一首";
   });

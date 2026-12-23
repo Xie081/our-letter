@@ -1451,14 +1451,3 @@ body.has-sidebar .bottom-nav {
 .poem-line {
   margin: 0;
 }
-
-.poem-note {
-  margin: 22px 0 0;
-  padding: 12px 14px;
-  border-radius: 12px;
-  background: var(--bg-body);
-  font-size: 13px;
-  line-height: 1.75;
-  color: var(--text-secondary);
-  text-align: left;
-}
