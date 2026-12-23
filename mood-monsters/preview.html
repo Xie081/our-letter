@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>7 种心情小怪兽 · 截图抠图导出</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      padding: 40px 20px 60px;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: linear-gradient(160deg, #d9f3e8 0%, #c9eadc 45%, #e5f6ee 100%);
+      color: #2f5c4d;
+    }
+    .wrap { max-width: 980px; margin: 0 auto; }
+    h1 { margin: 0 0 6px; font-size: 26px; letter-spacing: 1px; }
+    .sub { margin: 0 0 28px; font-size: 14px; color: #5c8777; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 16px; }
+    .card {
+      background: rgba(255,255,255,.72);
+      border: 1px solid rgba(255,255,255,.9);
+      border-radius: 18px;
+      padding: 18px 14px 16px;
+      text-align: center;
+      box-shadow: 0 6px 20px rgba(47,92,77,.08);
+    }
+    .card img { width: 108px; height: 108px; display: block; margin: 0 auto 10px; object-fit: contain; }
+    .mood { font-size: 16px; font-weight: 600; }
+    .meta { margin-top: 3px; font-size: 12px; color: #7a9a8d; }
+    .links { display: flex; justify-content: center; gap: 8px; margin-top: 12px; }
+    .dl {
+      padding: 6px 12px; border-radius: 999px; background: #2d866e; color: #fff;
+      font-size: 12px; text-decoration: none;
+    }
+    .dl.alt { background: rgba(45,134,110,.14); color: #2d866e; }
+    .dl:hover { opacity: .88; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>7 种心情小怪兽 · 从原截图直接抠出</h1>
+    <p class="sub">透明底 PNG + 由抠图矢量化生成的 SVG，眼睛为镂空，配色与形状 100% 还原原图</p>
+    <div class="grid">
+      <div class="card"><img src="01-zao.svg" alt="躁"><div class="mood">躁 · 躁动</div><div class="meta">RESTLESS · #944fcc</div><div class="links"><a class="dl" href="01-zao.svg" download>SVG</a><a class="dl alt" href="01-zao.png" download>PNG</a></div></div>
+      <div class="card"><img src="02-qing.svg" alt="轻"><div class="mood">轻 · 轻盈</div><div class="meta">LIGHT · #ed77d8</div><div class="links"><a class="dl" href="02-qing.svg" download>SVG</a><a class="dl alt" href="02-qing.png" download>PNG</a></div></div>
+      <div class="card"><img src="03-tong.svg" alt="痛"><div class="mood">痛 · 疼痛</div><div class="meta">ACHING · #5874f1</div><div class="links"><a class="dl" href="03-tong.svg" download>SVG</a><a class="dl alt" href="03-tong.png" download>PNG</a></div></div>
+      <div class="card"><img src="04-ran.svg" alt="燃"><div class="mood">燃 · 燃起</div><div class="meta">BURNING · #e90101</div><div class="links"><a class="dl" href="04-ran.svg" download>SVG</a><a class="dl alt" href="04-ran.png" download>PNG</a></div></div>
+      <div class="card"><img src="05-kong.svg" alt="空"><div class="mood">空 · 放空</div><div class="meta">EMPTY · #00ba73</div><div class="links"><a class="dl" href="05-kong.svg" download>SVG</a><a class="dl alt" href="05-kong.png" download>PNG</a></div></div>
+      <div class="card"><img src="06-mo.svg" alt="漠"><div class="mood">漠 · 漠然</div><div class="meta">NUMB · #28b4c3</div><div class="links"><a class="dl" href="06-mo.svg" download>SVG</a><a class="dl alt" href="06-mo.png" download>PNG</a></div></div>
+      <div class="card"><img src="07-nuan.svg" alt="暖"><div class="mood">暖 · 温暖</div><div class="meta">WARM · #ff4e00</div><div class="links"><a class="dl" href="07-nuan.svg" download>SVG</a><a class="dl alt" href="07-nuan.png" download>PNG</a></div></div>
+    </div>
+  </div>
+</body>
+</html>
