@@ -2461,7 +2461,84 @@ body.has-sidebar .bottom-nav {
 }
 .notes-book-page-head { padding-bottom: 10px; border-bottom: 1px solid rgba(150,135,115,.18); }
 .notes-book-page-foot { margin-top: 12px; padding-top: 8px; border-top: 1px solid rgba(150,135,115,.18); justify-content: center; }
-.notes-book-inner-page .note-card { width: 100%; margin-top: 14px; box-shadow: 0 4px 14px rgba(0,0,0,.09); }
+/* 同日多张卡片 · 时间轴 */
+.notes-book-day-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 12px 0 14px;
+  padding-bottom: 8px;
+  border-bottom: 1px dashed rgba(150,135,115,.28);
+}
+.notes-book-day-head strong { font-size: 14px; font-weight: 600; color: #6b5844; }
+.notes-book-day-head span { font-size: 10px; color: #9b8b77; white-space: nowrap; }
+.notes-timeline { position: relative; display: flex; flex-direction: column; gap: 14px; }
+.notes-timeline::before {
+  content: "";
+  position: absolute;
+  top: 12px;
+  bottom: 12px;
+  left: 59px;
+  width: 1.5px;
+  transform: translateX(-50%);
+  background: rgba(150,135,115,.32);
+}
+.notes-tl-item {
+  position: relative;
+  display: grid;
+  grid-template-columns: 42px 22px minmax(0, 1fr);
+  gap: 6px;
+  align-items: start;
+}
+.notes-tl-time {
+  padding-top: 5px;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: #9b8b77;
+}
+.notes-tl-dot {
+  position: relative;
+  z-index: 1;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1px solid rgba(150,135,115,.42);
+  background: #fffdf8;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  box-shadow: 0 1px 3px rgba(0,0,0,.06);
+}
+.notes-tl-body { min-width: 0; }
+.notes-tl-card {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+}
+.notes-tl-card:hover .note-card { box-shadow: 0 5px 16px rgba(0,0,0,.1); }
+.notes-tl-body .note-card {
+  width: 100%;
+  min-height: 0;
+  margin: 0;
+  padding: 10px 12px 8px;
+  border-radius: 8px;
+  box-shadow: 0 2px 8px rgba(0,0,0,.06);
+}
+.notes-tl-body .note-card-date,
+.notes-tl-body .note-card-animal { display: none; }
+.notes-tl-body .note-card-title { margin-top: 6px; font-size: 13.5px; }
+.notes-tl-body .note-card-body { margin-top: 5px; font-size: 12.5px; line-height: 1.65; }
+.notes-tl-body .note-card-img { height: 100px; margin-top: 8px; }
+.notes-tl-body .note-card-foot { margin-top: 8px; padding-top: 6px; font-size: 10px; }
 .notes-book-tap {
   position: absolute;
   top: 0;
@@ -2539,4 +2616,7 @@ body.has-sidebar .bottom-nav {
   .notes-book-tap-prev { left: 30px; }
   .notes-book-inner-page { padding: 14px 14px 14px 18px; }
   .notes-book-ruled { padding: 12px 12px 10px; }
+  .notes-timeline::before { left: 51px; }
+  .notes-tl-item { grid-template-columns: 36px 20px minmax(0, 1fr); gap: 5px; }
+  .notes-tl-dot { width: 20px; height: 20px; font-size: 11px; }
 }

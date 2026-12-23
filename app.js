@@ -3773,6 +3773,11 @@ function notePrettyDate(dateStr) {
   const week = "日一二三四五六"[d.getDay()];
   return `${Number(m[1])} 年 ${Number(m[2])} 月 ${Number(m[3])} 日 · 周${week}`;
 }
+function noteTimeHM(iso) {
+  const d = iso ? new Date(iso) : null;
+  if (!d || isNaN(d.getTime())) return "—";
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
 function normalizeNoteRows(rows) {
   return (rows || []).map(r => ({ ...r, meta: noteMeta(r) }));
 }
@@ -4021,7 +4026,7 @@ async function showNotesDialog() {
   }
   function bindCardClicks(root) {
     root.querySelectorAll(".note-card-btn").forEach(btn => {
-      btn.addEventListener("click", () => { state.selectedId = btn.dataset.id; state.view = "detail"; render(); });
+      btn.addEventListener("click", () => { state.selectedId = btn.dataset.id; state.fromBook = false; state.view = "detail"; render(); });
     });
   }
   function gridHtml() {
@@ -4261,7 +4266,11 @@ async function showNotesDialog() {
       </div>
     `;
     bindCardImages(view);
-    view.querySelector("#notes-back").addEventListener("click", () => { state.view = "home"; render(); });
+    view.querySelector("#notes-back").addEventListener("click", () => {
+      state.view = state.fromBook ? "book" : "home";
+      state.fromBook = false;
+      render();
+    });
     view.querySelector("#notes-detail-edit")?.addEventListener("click", () => openCompose(r));
     view.querySelector("#notes-detail-share")?.addEventListener("click", async () => {
       const next = !r.is_shared;
@@ -4275,7 +4284,8 @@ async function showNotesDialog() {
       if (!ok) return;
       cloud = await notesDelete(r.id, cloud);
       rows = rows.filter(x => x.id !== r.id);
-      state.view = "home";
+      state.view = state.fromBook ? "book" : "home";
+      state.fromBook = false;
       render();
     });
     view.querySelector("#notes-msg-add")?.addEventListener("click", async () => {
@@ -4295,6 +4305,35 @@ async function showNotesDialog() {
   let bookAnimating = false;
   let bookCtx = null;
 
+  function bookInnerHtml(idx) {
+    const c = bookCtx;
+    const day = c.days[idx - 1];
+    const items = day.rows.map(r => {
+      const st = noteStyle(noteMeta(r).style);
+      return `<div class="notes-tl-item">
+        <div class="notes-tl-time">${escapeHtml(noteTimeHM(r.created_at))}</div>
+        <div class="notes-tl-dot" title="${escapeHtml(st.name)}">${st.animal}</div>
+        <div class="notes-tl-body">
+          <button type="button" class="notes-tl-card" data-id="${escapeHtml(r.id)}">${cardHtml(r, { date: day.date })}</button>
+        </div>
+      </div>`;
+    }).join("");
+    return `<div class="notes-book-page notes-book-inner-page">
+      <div class="notes-book-ruled">
+        <div class="notes-book-page-head">
+          <span>${Number(c.by)} 年 ${Number(c.bm)} 月 · 我的随手记</span>
+          <span>${idx} / ${c.total}</span>
+        </div>
+        <div class="notes-book-day-head">
+          <strong>${escapeHtml(notePrettyDate(day.date))}</strong>
+          <span>${day.rows.length > 1 ? `这一天记了 ${day.rows.length} 张` : "1 张"}</span>
+        </div>
+        <div class="notes-timeline">${items}</div>
+        <div class="notes-book-page-foot">${day.rows.length > 1 ? "按时间顺序排成的一天" : "这一天的随手记"}</div>
+      </div>
+    </div>`;
+  }
+
   function bookPageHtml(idx) {
     const c = bookCtx;
     if (idx === 0) {
@@ -4307,22 +4346,18 @@ async function showNotesDialog() {
             <p>我的随手记本子</p>
           </div>
           <div class="notes-book-cover-foot">
-            <span>收了 ${c.total} 张卡片${c.full ? " · 已装订成册" : ` · 再写 ${NOTE_BOOK_FULL - c.total} 张就成册`}</span>
+            <span>收了 ${c.cardTotal} 张卡片 · ${c.total} 天${c.full ? " · 已装订成册" : ` · 再写 ${NOTE_BOOK_FULL - c.cardTotal} 张就成册`}</span>
           </div>
         </div>
       </div>`;
     }
-    const r = c.monthRows[idx - 1];
-    return `<div class="notes-book-page notes-book-inner-page">
-      <div class="notes-book-ruled">
-        <div class="notes-book-page-head">
-          <span>${Number(c.by)} 年 ${Number(c.bm)} 月 · 我的随手记</span>
-          <span>${idx} / ${c.total}</span>
-        </div>
-        ${cardHtml(r, { large: true })}
-        <div class="notes-book-page-foot">${escapeHtml(notePrettyDate(noteDateOf(r)))}</div>
-      </div>
-    </div>`;
+    return bookInnerHtml(idx);
+  }
+
+  function bindTimelineCards(root) {
+    root.querySelectorAll(".notes-tl-card[data-id]").forEach(btn => {
+      btn.addEventListener("click", () => { state.selectedId = btn.dataset.id; state.fromBook = true; state.view = "detail"; render(); });
+    });
   }
 
   function turnBookPage(next, dir) {
@@ -4344,6 +4379,10 @@ async function showNotesDialog() {
       </div>
     `;
     bindCardImages(stage);
+    bindTimelineCards(stage);
+    const underH = stage.querySelector(".notes-book-under")?.scrollHeight || 0;
+    const turnH = stage.querySelector(".notes-book-face")?.scrollHeight || 0;
+    stage.style.height = Math.max(h, underH, turnH) + "px";
     requestAnimationFrame(() => requestAnimationFrame(() => {
       stage.querySelector(".notes-book-turn")?.classList.add("run");
     }));
@@ -4355,6 +4394,7 @@ async function showNotesDialog() {
   }
 
   function renderBook() {
+    state.fromBook = false;
     const months = bookMonths();
     if (!months.length) {
       view.innerHTML = `
@@ -4369,11 +4409,21 @@ async function showNotesDialog() {
     if (!months.includes(state.bookMonth)) state.bookMonth = months[0];
     const monthRows = rows.filter(r => noteMonthOf(r) === state.bookMonth)
       .sort((a, b) => (noteDateOf(a) || "").localeCompare(noteDateOf(b) || "") || (a.created_at || "").localeCompare(b.created_at || ""));
+    const dayMap = new Map();
+    monthRows.forEach(r => {
+      const key = noteDateOf(r) || noteLocalDate(r.created_at) || "未知日期";
+      if (!dayMap.has(key)) dayMap.set(key, []);
+      dayMap.get(key).push(r);
+    });
+    const days = Array.from(dayMap.entries())
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([date, list]) => ({ date, rows: list.sort((a, b) => (a.created_at || "").localeCompare(b.created_at || "")) }));
     const [by, bm] = state.bookMonth.split("-");
     const full = monthRows.length >= NOTE_BOOK_FULL;
-    const page = state.bookPage;
-    const total = monthRows.length;
-    bookCtx = { month: state.bookMonth, by, bm, full, total, monthRows };
+    const total = days.length;
+    const page = Math.max(0, Math.min(state.bookPage || 0, total));
+    state.bookPage = page;
+    bookCtx = { month: state.bookMonth, by, bm, full, cardTotal: monthRows.length, total, days, monthRows };
 
     view.innerHTML = `
       <div class="notes-subhead">
@@ -4412,6 +4462,7 @@ async function showNotesDialog() {
       `}
     `;
     bindCardImages(view);
+    bindTimelineCards(view);
     view.querySelector("#notes-back").addEventListener("click", () => { state.view = "home"; render(); });
     view.querySelectorAll(".notes-book-months [data-month]").forEach(btn => {
       btn.addEventListener("click", () => { state.bookMonth = btn.dataset.month; state.bookPage = 0; renderBook(); });
@@ -4440,9 +4491,9 @@ async function showNotesDialog() {
           <div style="height:520px;border-radius:14px;background:${state.bookColor};display:flex;flex-direction:column;justify-content:space-between;padding:32px;color:#4a3f36;font-family:serif;">
             <div style="font-size:11px;letter-spacing:2px;opacity:.7;">MY LITTLE BOOK · ${state.bookMonth}</div>
             <div style="text-align:center;"><div style="font-size:40px;">${full ? "✨" : "🌱"}</div><h2 style="margin:12px 0 4px;">${Number(by)} 年 ${Number(bm)} 月</h2><p style="margin:0;font-size:14px;">我的随手记本子</p></div>
-            <div style="font-size:12px;opacity:.75;">收了 ${total} 张卡片</div>
+            <div style="font-size:12px;opacity:.75;">收了 ${bookCtx.cardTotal} 张卡片 · ${total} 天</div>
           </div>`,
-          ...monthRows.map(r => cardHtml(r, { large: true }))];
+          ...days.map((_, i) => bookPageHtml(i + 1))];
         for (let i = 0; i < pages.length; i++) {
           stage.innerHTML = pages[i];
           stage.querySelectorAll("img").forEach(img => { img.loading = "eager"; img.src = img.getAttribute("src"); });
